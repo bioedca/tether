@@ -80,6 +80,29 @@ with the raw-FRET-cloud pre-idealization QC (PRD §7.7), not layered on the A1 m
   separate concern, kept off this headless PR so the computer-use GUI gate is not on the
   critical path.
 
+### Amendment of 2027-01-01 (#2638): what the histogram counts
+
+The plot builder draws this overlay over a histogram. Until this amendment, the histogram counted
+every molecule of a series, also a molecule that the fit does not hold. In a project of 6 molecules
+with a fit of 2, the histogram had 6, and nothing on the figure said so. The curves of some molecules
+were compared with the histogram of others, which is against the driver above: the histogram and its
+overlay describe the same model. The maintainer decided on 2027-01-01:
+
+- **A new plot** counts only the molecules that the fit holds, as the other plots of a fit do. It gives
+  the number of the molecules that it left out.
+- **A composition that was saved before** keeps its histogram and its numbers. It gives the number of
+  the molecules that the fit does not hold.
+  [ADR-0124](0124-the-plot-builder-s-composition-unit-renderer-and-staleness-and-frame-time-policies.md)
+  says how the composition file tells the two apart (version 11).
+- **The curve** has the label "Stored fit; not refit to displayed layer." The molecules of a series and
+  those of the fit can differ also when none was left out. An example is one fit of two conditions, and
+  a plot of one of them.
+
+The curves do not change: they are those of the fit, whatever a series holds. The rule for stale fits
+does not change, and a plot in which each series reads its own model keeps its rule and its label
+(#2225). The functions of `tether.analysis` do not change: a script still chooses the molecules of its
+histogram with `molecule_keys`.
+
 ## More information
 
 - PRD §7.7, §10, Appendix C plot A1; §9 M6 seven-plot parity clause.

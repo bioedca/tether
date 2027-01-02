@@ -52,6 +52,10 @@ Version 10 (#2225) keeps one model for each series: ``model`` of a series entry
 ([`LayerModel`][tether.services.plots.LayerModel]) names the model that this series reads, the
 states it draws of it and its fit. The parameters then name no model, no state and no fit. A save
 writes it only for such a composition, and a file of an older version has one model for all series.
+Version 11 (#2638) adds the setting ``only_fitted`` of the histogram with model Gaussians: the
+histogram counts only the molecules that the model holds. A save writes it for each new composition
+of that plot with one model for all series. A file of an older version was drawn with a histogram of
+every molecule, so it reads as ``only_fitted`` off, and a save of it keeps an older version.
 ``open-composition`` says why a composition drawn in corrected E cannot be drawn so now
 ([`OpenCompositionResult.efficiency_refusal`][]), and why one that states a rate in s⁻¹ cannot
 ([`OpenCompositionResult.rate_refusal`][]), and the application refuses to open it.
@@ -86,6 +90,7 @@ from tether.services.plots import (
     model_fit,
     plot_spec,
     rate_refusal,
+    setting_defaults,
 )
 
 try:
@@ -116,14 +121,14 @@ COMPOSITION_FORMAT = "tether-plot-composition"
 #: version 4 (#1975) the parameter ``settings`` and each series' ``color``, version 5 (#941)
 #: the setting ``rate_unit``, version 6 (#946) the setting ``footer``, version 7 (#1894) the
 #: parameter ``include_rejected``, version 8 (#2149) the parameter ``fit``, version 9 (#2459)
-#: the setting ``intervals``, and version 10 (#2225) each series' ``model``;
-#: [`PlotComposition.from_dict`][] reads 1 to 10. A save writes the lowest version that holds the
-#: composition (#1649).
-COMPOSITION_VERSION = 10
+#: the setting ``intervals``, version 10 (#2225) each series' ``model``, and version 11 (#2638) the
+#: setting ``only_fitted``; [`PlotComposition.from_dict`][] reads 1 to 11. A save writes the lowest
+#: version that holds the composition (#1649).
+COMPOSITION_VERSION = 11
 #: The format versions this Tether reads.
-_READ_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+_READ_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 #: The first format version that has each setting newer than version 4.
-_SETTING_VERSIONS = {"rate_unit": 5, "footer": 6, "intervals": 9}
+_SETTING_VERSIONS = {"rate_unit": 5, "footer": 6, "intervals": 9, "only_fitted": 11}
 #: The keys of one series entry, by format version.
 _SERIES_KEYS = {
     1: frozenset({"label", "selection"}),
@@ -136,6 +141,7 @@ _SERIES_KEYS = {
     8: frozenset({"label", "selection", "include_stale", "color"}),
     9: frozenset({"label", "selection", "include_stale", "color"}),
     10: frozenset({"label", "selection", "include_stale", "color", "model"}),
+    11: frozenset({"label", "selection", "include_stale", "color", "model"}),
 }
 
 _TOP_KEYS = frozenset({"format", "version", "plot", "project_path", "series", "parameters"})
@@ -151,6 +157,7 @@ _PARAMETER_KEYS = {
     8: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected", "fit"}),
     9: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected", "fit"}),
     10: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected", "fit"}),
+    11: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected", "fit"}),
 }
 _FIT_KEYS = frozenset({"n_states", "created_utc"})
 _MODEL_KEYS = frozenset({"name", "states", "fit"})
@@ -176,7 +183,9 @@ class PlotComposition:
     in, ``"apparent"`` or ``"corrected"`` (#362, #1765); only a plot of
     [`EFFICIENCY_PLOTS`][tether.services.plots.EFFICIENCY_PLOTS] is drawn in corrected E.
     ``settings`` holds the display settings that are not the plot's defaults, as sorted
-    ``(name, value)`` pairs (#1975). ``include_rejected`` says whether the plot draws the
+    ``(name, value)`` pairs (#1975). For the histogram with model Gaussians over one model for all
+    series, it always states ``only_fitted``, and a record that does not give it gets ``True``
+    (#2638). ``include_rejected`` says whether the plot draws the
     molecules that curation rejected too (#1894); ``False``, the default of every population
     function, leaves them out. ``fit`` says which fit of ``model_name`` the plot was drawn with
     (#2149), and is ``None`` when that is not known. It is of ``project_path``: leave it out of a
@@ -231,12 +240,17 @@ class PlotComposition:
         settings = check_settings(self.plot, dict(self.settings))
         if settings.get("intervals") is False:
             del settings["intervals"]  # the default, which an older format version cannot state
+        if _says_only_fitted(self.plot, series):
+            settings.setdefault("only_fitted", True)
+        else:
+            settings.pop("only_fitted", None)  # a series reads only the molecules of its own model
         object.__setattr__(self, "settings", tuple(sorted(settings.items())))
 
     def to_dict(self) -> dict[str, Any]:
         """Return the JSON-ready form; [`from_dict`][] reads it back to an equal record.
 
-        The form is of the lowest format version that holds the record (#1649): version 10 when
+        The form is of the lowest format version that holds the record (#1649): version 11 when
+        its histogram counts only the molecules of the fit (#2638); otherwise version 10 when
         each series has its own model (#2225); otherwise version 9 when it draws error bars
         over replicates (#2459); otherwise version 8, with the parameter
         ``fit``, when it names the fit of its model (#2149); otherwise version 7,
@@ -249,7 +263,11 @@ class PlotComposition:
         no ``include_stale`` in any series entry, when none does.
         """
         settings = dict(self.settings)
-        if any(s.model is not None for s in self.series):
+        if settings.get("only_fitted") is False:
+            del settings["only_fitted"]  # what each version before 11 means, and cannot state
+        if "only_fitted" in settings:
+            version = 11
+        elif any(s.model is not None for s in self.series):
             version = 10
         elif "intervals" in settings:
             version = 9
@@ -261,7 +279,7 @@ class PlotComposition:
             version = 6
         elif "rate_unit" in settings:
             version = 5
-        elif self.settings or any(s.color is not None for s in self.series):
+        elif settings or any(s.color is not None for s in self.series):
             version = 4
         elif self.efficiency != "apparent":
             version = 3
@@ -274,7 +292,7 @@ class PlotComposition:
             parameters["efficiency"] = self.efficiency
         if version >= 4:
             parameters["settings"] = {
-                k: list(v) if isinstance(v, tuple) else v for k, v in self.settings
+                k: list(v) if isinstance(v, tuple) else v for k, v in settings.items()
             }
         if version >= 7:
             parameters["include_rejected"] = self.include_rejected
@@ -344,10 +362,15 @@ class PlotComposition:
         except KeyError as exc:
             raise ValueError(f"the composition is missing {exc.args[0]!r}") from None
         try:
+            drawn = tuple(_series_from(entry, version) for entry in series)
+            if "only_fitted" not in settings and _says_only_fitted(plot, drawn):
+                if version >= 11:
+                    raise ValueError("the composition is missing the setting 'only_fitted'")
+                settings = {**settings, "only_fitted": False}
             return cls(
                 plot=plot,
                 project_path=project_path,
-                series=tuple(_series_from(entry, version) for entry in series),
+                series=drawn,
                 model_name=model,
                 states=states,
                 efficiency=efficiency,
@@ -366,6 +389,11 @@ class PlotComposition:
         except json.JSONDecodeError as exc:
             raise ValueError(f"the file is not valid JSON: {exc}") from None
         return cls.from_dict(data)
+
+
+def _says_only_fitted(plot: str, series: Sequence[PlotSeries]) -> bool:
+    """Whether a composition says if its histogram counts the molecules with no fit (#2638)."""
+    return all(s.model is None for s in series) and "only_fitted" in setting_defaults(plot)
 
 
 def _checked_states(

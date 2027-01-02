@@ -215,6 +215,7 @@ def build_store_with_model(
     windows: list[tuple[int, int]] | None = None,
     rejected: list[bool] | None = None,
     stale: list[bool] | None = None,
+    fitted: int | None = None,
     model_name: str = "vbconhmm",
     name: str = "exp.tether",
 ) -> tuple[Project, list[str]]:
@@ -225,7 +226,8 @@ def build_store_with_model(
     ``input_hashes`` are the *real* current provenance hashes, so every molecule reads
     back FRESH — unless ``stale[i]`` corrupts its hash to force it STALE. ``windows``
     sets each molecule's ``analysis_window`` (default ``(0, n_frames)`` for every row);
-    ``rejected[i]`` marks molecule ``i`` REJECTED for the §7.5 curation filter.
+    ``rejected[i]`` marks molecule ``i`` REJECTED for the §7.5 curation filter. The model holds
+    the first ``fitted`` molecules (default: every one).
     """
     state_matrix = np.asarray(state_matrix, dtype="int64")
     means = np.asarray(means, dtype="float64")
@@ -277,11 +279,11 @@ def build_store_with_model(
         tmatrix=None,
         norm_tmatrix=None,
         elbo=1.0,
-        idealized=idealized,
-        state_paths=state_matrix,
-        molecule_keys=keys,
-        molecule_ids=ids,
-        input_hashes=hashes,
+        idealized=idealized[:fitted],
+        state_paths=state_matrix[:fitted],
+        molecule_keys=keys[:fitted],
+        molecule_ids=ids[:fitted],
+        input_hashes=hashes[:fitted],
         intensity_quantity="corrected",
         selected_by="fixed",
         elbo_by_nstates=None,
