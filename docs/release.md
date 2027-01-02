@@ -196,6 +196,10 @@ refuses to build without a signature on it that GitHub verified. That signature 
     by GitHub**, so your SSH signing key must be registered as a *Signing Key* on the account.
     And its commit is on `main`.
 
+    **A stable release also needs its acceptance runs.** A person does the
+    [release acceptance checklist](release-acceptance.md) with the installers of the last candidate.
+    Each step passes on a clean Windows, macOS and Linux machine before you tag.
+
     **A stable release also needs its release set** (PRD §9.5,
     [ADR-0155](adr/0155-the-release-set-of-validation-evidence.md)). A stable tag has no
     `-<prerelease>` component. It publishes only when its release set is complete. The set is the
