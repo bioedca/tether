@@ -71,6 +71,7 @@ from tether.cli_correct import (
     correct_contributor_request,
     correct_override_request,
     correct_report_request,
+    correct_run_problems,
     correct_run_request,
     run_correct_apply,
     run_correct_approve,
@@ -131,6 +132,7 @@ from tether.cli_maps import (
     add_map_check_parser,
     add_map_create_parser,
     add_map_show_parser,
+    map_check_problems,
     map_check_request,
     map_check_warnings,
     map_create_request,
@@ -345,6 +347,26 @@ def _print_result_warnings(request: Request, result: object) -> None:
     """Print the warning lines of a command that runs alone, on stderr."""
     for line in _result_warnings(request, result):
         print(line, file=sys.stderr)
+
+
+def _result_problems(request: Request, result: object) -> list[str]:
+    """The lines that say why the exit code of a command that gave ``result`` is not ``0`` (#2654).
+
+    The rule of [`_result_warnings`][], for ``problems`` of the command's [`_Route`][]: one text
+    for the command alone and for a step of ``tether run``, which ends as failed.
+    """
+    route = _ROUTES.get(request.COMMAND)
+    if route is None or route.problems is None or result is None:
+        return []
+    return _printable_lines(route.problems(request, result))
+
+
+def _print_result_problems(request: Request, result: object) -> bool:
+    """Print the problem lines of a command that runs alone; return whether it has one."""
+    lines = _result_problems(request, result)
+    for line in lines:
+        print(line, file=sys.stderr)
+    return bool(lines)
 
 
 #: The ``--frame-steps`` help text of ``extract``, ``reextract`` and ``batch`` (#1435).
@@ -1351,13 +1373,25 @@ def _idealized_any(summary: BatchSummary) -> bool:
 
 
 def _batch_warnings(_request: BatchRequest, result: BatchResult) -> list[str]:
-    """The ``warning:`` lines of a ``batch`` step of a recipe: the movies that look swapped (#646).
+    """The ``warning:`` lines of a ``batch`` step of a recipe.
 
-    ``tether batch`` alone prints the same sentences in its report on stdout, under one heading.
+    They name each stage that kept its movie with a flag (#2654) and the movies that look swapped
+    (#646). ``tether batch`` alone names the first in its progress on stderr, and prints the
+    sentences of the second in its report on stdout, under one heading.
     """
-    from tether.project.batch import _describe_donor_side  # noqa: PLC0415, PLC2701 - one text
+    from tether.project.batch import (  # noqa: PLC0415 - one text
+        _FLAG_MARK,  # noqa: PLC2701
+        _describe_donor_side,  # noqa: PLC2701
+    )
 
-    return [
+    flagged = [
+        f"  warning: {r.job.label}: flagged: {stage.stage} "
+        f"({stage.detail.replace(f' {_FLAG_MARK}', '')})."
+        for r in result.summary.results
+        for stage in r.stages.values()
+        if stage.ok and _FLAG_MARK in stage.detail
+    ]
+    return flagged + [
         f"  warning: {r.job.label}: {_describe_donor_side(r.donor_side, r.job)}."
         for r in result.summary.donor_side_flagged
     ]
@@ -2642,11 +2676,24 @@ def _open_composition_warnings(
     return [] if result.refit is None else [f"  warning: {result.refit}"]
 
 
+def _open_composition_problems(
+    _request: OpenCompositionRequest, result: OpenCompositionResult
+) -> list[str]:
+    """The lines of an ``open-composition`` that cannot draw the plot as saved (#2654).
+
+    Each series that cannot be drawn keeps its own line.
+    """
+    problems = [f"{label}: {reason}" for label, reason in result.missing]
+    if problems:
+        problems[0] = f"tether open-composition: {problems[0]}"
+    refusals = (result.efficiency_refusal, result.rate_refusal)
+    return problems + [f"tether open-composition: {r}" for r in refusals if r is not None]
+
+
 def _run_open_composition(args: argparse.Namespace) -> int:
     """Handle ``tether open-composition``; exit 1 when a series cannot be drawn.
 
-    Each line is escaped where it is not printable (``_printable_lines``, #2626), and each
-    series that cannot be drawn keeps its own line.
+    Each line is escaped where it is not printable (``_printable_lines``, #2626).
     """
     try:
         request = _open_composition_request(args)
@@ -2683,15 +2730,7 @@ def _run_open_composition(args: argparse.Namespace) -> int:
         lines.append(f"  series {series.label}: {n}{note}")
     print("\n".join(_printable_lines(lines)))
     _print_result_warnings(request, result)
-    problems = [f"{label}: {reason}" for label, reason in result.missing]
-    if problems:
-        problems[0] = f"tether open-composition: {problems[0]}"
-    for refusal in (result.efficiency_refusal, result.rate_refusal):
-        if refusal is not None:
-            problems.append(f"tether open-composition: {refusal}")
-    for line in _printable_lines(problems):
-        print(line, file=sys.stderr)
-    return 1 if problems else 0
+    return 1 if _print_result_problems(request, result) else 0
 
 
 #: Exit code of every ``tether`` command that stopped because a person must act
@@ -2871,14 +2910,14 @@ def _warn_apparent_e_advisory() -> None:
 
 
 def _print_step_warnings(request: Request, outcome: StepOutcome) -> None:
-    """Print the warnings of the command of a step on stderr, best-effort (#2561).
+    """Print the warnings and the problems of the command of a step on stderr, best-effort.
 
-    They are the lines that the command prints alone, also for a step that ended as failed
-    after its command gave a result. The line of the step is flushed first, so that a log
+    They are the lines that the command prints alone (#2561, #2654), also for a step that ended as
+    failed after its command gave a result. The line of the step is flushed first, so that a log
     that takes both streams keeps the order. As with the apparent-E warning, a stderr that
     cannot take a line does not stop the recipe.
     """
-    lines = _result_warnings(request, outcome.result)
+    lines = _result_warnings(request, outcome.result) + _result_problems(request, outcome.result)
     if lines:
         with contextlib.suppress(OSError, ValueError):
             print(end="", flush=True)
@@ -2948,13 +2987,16 @@ class _Route:
     """The command-line route of one service command.
 
     ``warnings`` makes the warning lines about the result of the command, for the command
-    alone and for a step of ``tether run`` (#2561). ``None``: the command has none.
+    alone and for a step of ``tether run`` (#2561). ``problems`` makes the lines that give the
+    reason of an exit code that is not ``0`` in the same way (#2654); ``_result_outcome`` of
+    [`tether.services.recipe`][] then fails the step. ``None``: the command has none.
     """
 
     add_parser: Callable[[argparse._SubParsersAction, str], None]
     to_request: Callable[[argparse.Namespace], Request]
     invoke: Callable[[argparse.Namespace], int]
     warnings: Callable[[Any, Any], list[str]] | None = None
+    problems: Callable[[Any, Any], list[str]] | None = None
 
 
 _ROUTES: dict[str, _Route] = {
@@ -2990,7 +3032,13 @@ _ROUTES: dict[str, _Route] = {
         _run_compute_feature_values,
     ),
     "map": _Route(add_map_create_parser, map_create_request, run_map_create, map_create_warnings),
-    "map check": _Route(add_map_check_parser, map_check_request, run_map_check, map_check_warnings),
+    "map check": _Route(
+        add_map_check_parser,
+        map_check_request,
+        run_map_check,
+        map_check_warnings,
+        map_check_problems,
+    ),
     "map show": _Route(add_map_show_parser, map_show_request, run_map_show),
     "approve": _Route(_add_approve_parser, _approve_request, _run_approve),
     "finish-review": _Route(_add_finish_review_parser, _finish_review_request, _run_finish_review),
@@ -3000,7 +3048,12 @@ _ROUTES: dict[str, _Route] = {
     "calculate-again": _Route(
         _add_calculate_again_parser, _calculate_again_request, _run_calculate_again
     ),
-    "correct run": _Route(add_correct_run_parser, correct_run_request, run_correct_run),
+    "correct run": _Route(
+        add_correct_run_parser,
+        correct_run_request,
+        run_correct_run,
+        problems=correct_run_problems,
+    ),
     "correct report": _Route(add_correct_report_parser, correct_report_request, run_correct_report),
     "correct bleedthrough": _Route(
         add_correct_bleedthrough_parser, correct_bleedthrough_request, run_correct_bleedthrough
@@ -3023,6 +3076,7 @@ _ROUTES: dict[str, _Route] = {
         _open_composition_request,
         _run_open_composition,
         _open_composition_warnings,
+        _open_composition_problems,
     ),
     "plot": _Route(add_plot_parser, plot_request, run_plot, plot_warnings),
     "hand-off": _Route(add_hand_off_parser, hand_off_request, run_hand_off),
