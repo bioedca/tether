@@ -356,6 +356,159 @@ def test_the_changed_detection_is_in_the_map(bench) -> None:
     assert (settings["detection_mode"], settings["detection_threshold"]) == ("intensity", 0.4)
 
 
+# --- the frames of a video (#2762) ------------------------------------------------------------
+
+
+def _write_video(path: Path) -> Path:
+    """Write 6 frames: the beads are in frames 3 to 5, and the others have spots elsewhere."""
+    beads = tifffile.imread(_write_beads(path.with_name("one.tif")))
+    other = tifffile.imread(_write_beads(path.with_name("other.tif"), beads=_BEADS[:, ::-1] * 0.8))
+    frames = [other, other, beads, beads + beads // 4, beads, other]
+    tifffile.imwrite(path, np.stack(frames), photometric="minisblack")
+    return path
+
+
+def _frame_fields(page) -> tuple:
+    return page.first_frame, page.last_frame, page.projection
+
+
+def _load_video(bench) -> Path:
+    video = _write_video(bench.folder / "video.tif")
+    assert bench.page.set_bead_file(video) is True
+    bench.settle()
+    return video
+
+
+def _choose(page, first: str = "", last: str = "", projection: str = "max") -> None:
+    page.first_frame.setText(first)
+    page.last_frame.setText(last)
+    page.projection.setCurrentIndex(page.projection.findData(projection))
+
+
+@pytest.mark.parametrize("projection", ["max", "mean"])
+def test_the_frames_of_a_video_give_the_map_of_the_command_line(bench, projection) -> None:
+    from tether.cli import main
+    from tether.imaging.map_asset import load_map_asset
+
+    page = bench.page
+    video = _load_video(bench)
+    _choose(page, "3", "5", projection)
+    bench.fit()
+    command = bench.folder / "command.npz"
+    frames = ["--frames", "2", "5", "--projection", projection]
+    assert main(["map", "create", str(video), "-o", str(command), *frames]) == 0
+
+    ours, theirs = (load_map_asset(path) for path in (bench.folder / "map.npz", command))
+    provenance = ours.registration_map.provenance
+    source = provenance["bead_source"]
+    assert (source["frame_start"], source["frame_stop"], source["projection"]) == (2, 5, projection)
+    assert provenance == theirs.registration_map.provenance
+    reports = [
+        json.loads((bench.folder / name).read_text(encoding="utf-8"))
+        for name in ("map.json", "command.json")
+    ]
+    each_file = {"map_id", "map_file", "map_sha256", "png_file", "png_sha256", "created_utc"}
+    ours, theirs = ({k: v for k, v in r.items() if k not in each_file} for r in reports)
+    assert ours == theirs and ours["n_control_points"] == len(_BEADS)
+
+
+def test_the_page_shows_the_chosen_frames_before_the_fit(bench) -> None:
+    page = bench.page
+    movie = tifffile.imread(_load_video(bench)).astype(float)
+    assert all(field.isEnabled() for field in _frame_fields(page))
+    assert (page.first_frame.placeholderText(), page.last_frame.placeholderText()) == ("1", "6")
+    np.testing.assert_array_equal(page._image, movie.max(axis=0))
+    _choose(page, "3", "5")
+    bench.settle()
+    np.testing.assert_array_equal(page._image, movie[2:5].max(axis=0))
+    _choose(page, last="2", projection="mean")
+    bench.settle()
+    np.testing.assert_allclose(page._image, movie[:2].mean(axis=0))
+
+    # The image of a fit stays, with the spots found on it, until a fit again or a new layout.
+    _choose(page, "3", "5")
+    bench.fit()
+    assert page.marks["pairs"] == len(_BEADS)
+    _choose(page, "4", "4")
+    bench.settle()
+    np.testing.assert_array_equal(page._image, movie[2:5].max(axis=0))
+    assert page.message == mp.STALE_TEXT and page.use_in_extraction() is False
+    _choose(page, "3", "5")
+    assert page.message == "These are the settings of the map on show."
+    _choose(page, "4", "4")
+    page.channels.setCurrentIndex(page.channels.findData("right"))
+    bench.settle()
+    np.testing.assert_array_equal(page._image, movie[3])
+
+
+def test_the_smallest_window_shows_a_long_frame_number_whole(bench) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    page = bench.page
+    _load_video(bench)
+    page.dialog.resize(1, 1)
+    _settle()
+    for field in (page.first_frame, page.last_frame):
+        option = QtWidgets.QStyleOptionFrame()
+        field.initStyleOption(option)
+        part = QtWidgets.QStyle.SubElement.SE_LineEditContents
+        inside = field.style().subElementRect(part, option, field).width()
+        assert inside >= field.fontMetrics().horizontalAdvance("88888")
+
+
+@pytest.mark.parametrize(
+    ("first", "last"), [("7", ""), ("", "7"), ("0", "3"), ("5", "3"), ("two", "")]
+)
+def test_frames_that_the_video_does_not_hold_are_refused(bench, first, last) -> None:
+    page = bench.page
+    _load_video(bench)
+    before = sorted(bench.folder.iterdir())
+    _choose(page, first, last)
+    assert page.fit() is False
+    assert page.message.startswith("This video has 6 frames. Give a first and a last frame from 1")
+    assert bench.asked == [] and sorted(bench.folder.iterdir()) == before
+    _choose(page)  # empty fields are the whole video
+    bench.settle()
+    assert "click Fit" in page.message and page.request().frame_start is None
+
+
+def test_one_image_has_no_frames_to_choose_and_says_why(bench) -> None:
+    page = bench.page
+
+    def reasons() -> set[str]:
+        fields = _frame_fields(page)
+        assert not any(field.isEnabled() for field in fields)
+        assert all(
+            field.toolTip().replace("\n", " ") == field.accessibleDescription() for field in fields
+        )
+        return {field.accessibleDescription() for field in fields}
+
+    assert reasons() == {mp.NO_IMAGE_REASON}
+    _load_video(bench)
+    _choose(page, "3", "5", "mean")
+    bench.load()  # one image: the frames of the video before it mean nothing
+    assert reasons() == {mp.ONE_IMAGE_REASON}
+    request = page.request()
+    assert (request.frame_start, request.frame_stop, request.projection) == (None, None, "max")
+    bench.fit()
+    assert page.marks["pairs"] == len(_BEADS)
+
+
+def test_the_bead_image_service_reads_the_frames_and_counts_them(tmp_path) -> None:
+    from tether.services.base import CommandFailed
+
+    video = _write_video(tmp_path / "video.tif")
+    image = maps.bead_image(video, frames=(3, 4))
+    np.testing.assert_array_equal(image, tifffile.imread(video)[3])
+    assert maps.bead_frame_count(video) == 6
+    assert maps.bead_frame_count(_write_beads(tmp_path / "beads.tif")) == 1
+    with pytest.raises(CommandFailed, match="6 frames"):
+        maps.bead_image(video, frames=(3, 7))
+    (tmp_path / "notes.tif").write_text("no image")
+    with pytest.raises(CommandFailed, match=r"notes\.tif"):
+        maps.bead_frame_count(tmp_path / "notes.tif")
+
+
 # --- revise ---------------------------------------------------------------------------------
 
 
@@ -1125,7 +1278,11 @@ def test_the_dot_of_an_acceptor_spot_is_over_its_residual_line(bench) -> None:
 
 
 def test_the_choices_are_those_of_the_core() -> None:
-    from tether.imaging.beadmap import BEAD_DONOR_SIDES, DEFAULT_MIN_BEAD_SPOTS
+    from tether.imaging.beadmap import (
+        BEAD_DONOR_SIDES,
+        BEAD_PROJECTIONS,
+        DEFAULT_MIN_BEAD_SPOTS,
+    )
     from tether.imaging.detect import ParticleDetectionMode
     from tether.services.maps import MapCreateRequest
 
@@ -1133,6 +1290,8 @@ def test_the_choices_are_those_of_the_core() -> None:
     assert mp.MIN_SPOTS == DEFAULT_MIN_BEAD_SPOTS
     defaults = {f.name: f.default for f in dataclasses.fields(MapCreateRequest)}
     assert mp.METHODS[0] == defaults["detection_mode"]
+    assert tuple(mp.PROJECTION_TEXTS) == BEAD_PROJECTIONS
+    assert next(iter(mp.PROJECTION_TEXTS)) == defaults["projection"]
     assert set(mp.METHODS) == {mode.value for mode in ParticleDetectionMode}
 
 
