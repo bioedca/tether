@@ -910,6 +910,13 @@ def per_condition_apparent_e_histograms(
         condition_ids = materialized
         requested = materialized or None
 
+    # The query runs one time for each project that is read (ADR-0183), so a one-shot filter is
+    # read here. A bare string goes to the query, which refuses it.
+    categories, tags = (
+        values if values is None or isinstance(values, str | bytes) else tuple(values)
+        for values in (categories, tags)
+    )
+
     proj = project if isinstance(project, _Project) else _Project.open(project)
     grouped = selections_by_condition(
         proj,

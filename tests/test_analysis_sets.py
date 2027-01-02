@@ -594,6 +594,24 @@ def test_a_group_of_two_projects_gives_the_result_of_one_project(halves, name) -
     assert _same(want, got)
 
 
+def test_a_filter_that_is_read_one_time_narrows_each_project(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    for path in (project.path, other.path):
+        _edit(path, "molecules", category=["docked", "", "", ""], tags=["day", "", "", ""])
+    series = _grouped(project, {OWNER: keys, sets.link_project(project, other.path): theirs})
+    source = series.source(project)
+    for name, value in (("categories", "docked"), ("tags", "day")):
+        drawn = analysis.per_condition_apparent_e_histograms(
+            source, molecule_keys=series, **{name: iter([value])}
+        )
+        assert drawn.total_molecules == 2
+        with pytest.raises(TypeError, match="not a bare str"):
+            analysis.per_condition_apparent_e_histograms(
+                source, molecule_keys=series, **{name: value}
+            )
+
+
 def test_a_pooled_read_names_each_molecule_by_its_project(halves) -> None:
     (whole, one), (first, two) = halves
     cohorts = []
