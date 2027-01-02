@@ -2561,11 +2561,17 @@ def test_the_seconds_box_says_why_it_is_off_until_the_frame_time_is_confirmed(
 
 @pytest.mark.gui
 @_needs_qt
-def test_the_seconds_box_of_a_molecule_with_no_movie_names_no_step(section_shell) -> None:
-    """An analysis-only import has no movie, so the Import dock lists no frame time for it."""
+def test_the_seconds_box_of_a_molecule_with_no_movie_names_no_step(section_shell, tmp_path) -> None:
+    """A subset and an analysis-only import have no movie, so the Import dock cannot help."""
+    from _gui_harness import build_project
     from tether.gui.trace_dock import NO_MOVIE_TIME_TEXT
+    from tether.project.export import export_subset_tether
 
-    shell = section_shell("curate")
+    subset = tmp_path / "subset.tether"
+    export_subset_tether(build_project(tmp_path), subset)
+    shell = section_shell("curate", project=subset)
+    assert shell.trace_dock.trace.movie_id  # a subset keeps the id and leaves out the movie
+    _time_box_says(shell, NO_MOVIE_TIME_TEXT)
     shell.trace_dock.set_trace(TraceView(donor=np.ones(5), acceptor=np.ones(5), movie_id=""))
     _time_box_says(shell, NO_MOVIE_TIME_TEXT)
 

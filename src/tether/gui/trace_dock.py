@@ -257,7 +257,8 @@ IDEALIZATION_HIDDEN_TEXT = "Idealized path hidden: its states were fitted on app
 #: Why the corrected side is off before the dock is told a correction state (#362).
 UNREAD_STATE_TEXT = "corrected E needs an approved correction, and no correction state is known"
 #: Why **Time axis in seconds** is off (#2625): no trace shows, the shown molecule has no movie
-#: to carry a frame time (an analysis-only import), or its movie has no verified frame time.
+#: to carry a frame time (an analysis-only import, or a project subset, which leaves the movies
+#: out), or its movie has no verified frame time.
 NO_TRACE_TIME_TEXT = (
     "Not available: no trace is shown. Select a molecule in the list, or extract the traces of "
     "a movie in Prepare."
@@ -1822,26 +1823,30 @@ class TraceDock:
         self._sync_time_checkbox()
         self._render()
 
-    def gate_time_axis(self, require: Callable[..., Any]) -> Any:
+    def gate_time_axis(self, require: Callable[..., Any], has_movie: Callable[[str], bool]) -> Any:
         """Hand the **Time axis in seconds** checkbox to the shell's gate and return it (#2625).
 
         ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]. The
         checkbox needs an open project, then a shown trace whose movie has a verified frame
-        time (FR-WORKFLOW-4, #898, #941). From then on the gate owns its enabled state, tooltip
-        and accessible description.
+        time (FR-WORKFLOW-4, #898, #941). ``has_movie`` says whether the open project records the
+        movie of an id: only such a movie has a frame time to confirm. From then on the gate
+        owns its enabled state, tooltip and accessible description.
         """
         from tether.gui.requirements import PROJECT_OPEN
 
-        self._time_gate = require(self._time_checkbox, PROJECT_OPEN, rule=self._time_axis_rule)
+        self._time_gate = require(
+            self._time_checkbox, PROJECT_OPEN, rule=lambda: self._time_axis_rule(has_movie)
+        )
         return self._time_gate
 
-    def _time_axis_rule(self) -> str | None:
+    def _time_axis_rule(self, has_movie: Callable[[str], bool]) -> str | None:
         """Why the shown trace has no seconds axis, or ``None`` when it has one."""
         if self._trace is None:
             return NO_TRACE_TIME_TEXT
         if self._trace.frame_time is not None:
             return None
-        return NO_FRAME_TIME_TEXT if self._trace.movie_id else NO_MOVIE_TIME_TEXT
+        movie_id = self._trace.movie_id
+        return NO_FRAME_TIME_TEXT if movie_id and has_movie(movie_id) else NO_MOVIE_TIME_TEXT
 
     def _sync_time_checkbox(self) -> None:
         """Turn the seconds checkbox on or off for the shown trace, and check the axis in use."""
