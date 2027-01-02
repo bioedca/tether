@@ -132,6 +132,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         summary="make an analysis set with no member in a .tether project",
     ),
     ServiceCommand(
+        name="set edit",
+        request_type=analysis_sets.SetEditRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_change,
+        summary="change the name or the settings of an analysis set",
+    ),
+    ServiceCommand(
         name="set add",
         request_type=analysis_sets.SetAddRequest,
         result_type=analysis_sets.SetChangeResult,
@@ -158,6 +165,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=analysis_sets.SetChangeResult,
         run=analysis_sets.run_change,
         summary="give the movies of an analysis set their biological replicates from a CSV file",
+    ),
+    ServiceCommand(
+        name="set relink",
+        request_type=analysis_sets.SetRelinkRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_change,
+        summary="give an analysis set the new path of a project that moved",
     ),
     ServiceCommand(
         name="set freeze",

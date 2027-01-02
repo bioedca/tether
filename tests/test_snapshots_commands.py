@@ -489,7 +489,10 @@ def test_a_damaged_result_does_not_stop_the_status(exported, capsys) -> None:
         row = rows[0]
         row["document_sha256"] = b"0" * 64
         rows[0] = row
-    (note,) = rd.read_project_readiness(path).not_checked
+    readiness = rd.read_project_readiness(path)
+    (note,) = readiness.not_checked
+    # The stage of the analysis sets names the damaged version too (#2715).
+    assert [i.reason for i in readiness.stale if i.stage == "analysis_sets"] == [note.reason]
     assert "version 1 of the analysis set 'WT' does not match its SHA-256" in note.reason
     (line,) = _listed(path, capsys)
     assert line.endswith(f", not checked: {note.reason}")

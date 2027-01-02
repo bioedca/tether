@@ -9,6 +9,7 @@ from small synthetic movies:
 * one movie that fails leaves the others done, and **Retry failed** runs only the failed one;
 * a queue whose window closes in the middle is shown by the next window, which completes it;
 * each row shows its state while the queue runs, and a deferred stage after it;
+* the map file, the condition and the frame time of the page go to each movie (#2644);
 * a queue into the open project runs under the lock that the window holds, and takes no other.
 """
 
@@ -30,12 +31,14 @@ h5py = pytest.importorskip("h5py")
 pytest.importorskip("tifffile")
 
 import test_batch_into as batch_helpers  # noqa: E402
+import test_batch_map_file as map_helpers  # noqa: E402
 from test_project_append import _movie_b, _no_stage_left, _project_with_a  # noqa: E402, PLC2701
 from tether.cli import main  # noqa: E402
 from tether.gui import extraction_queue as queue_mod  # noqa: E402
 from tether.gui.extraction_queue import DONE, FAILED, FLAGGED, RUNNING, WAITING  # noqa: E402
 from tether.project import extract as project_extract  # noqa: E402
 from tether.project import lock  # noqa: E402
+from tether.services.batch import BatchRequest, run  # noqa: E402
 from tether.services.profile import write_profile  # noqa: E402
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
@@ -102,6 +105,14 @@ def _into(monkeypatch, project: Path) -> None:
     monkeypatch.setattr(
         QtWidgets.QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(project), "")
     )
+
+
+def _request(page, tmp_path: Path) -> BatchRequest:
+    """The request of the queue, whose project is fixed so that the page asks for none."""
+    page.queue._into = tmp_path / "experiment.tether"
+    request = page.queue.request()
+    assert request is not None
+    return request
 
 
 def _hold(monkeypatch, name: str, call: int = 1) -> tuple[threading.Event, threading.Event]:
@@ -546,12 +557,131 @@ def test_movies_come_from_the_import_dock_and_a_row_can_be_removed(make_page, tm
     assert page.messages[-1] == "Extraction queue not started: add movies first"
 
 
-def test_a_channel_map_file_is_refused_with_its_reason(make_page, tmp_path) -> None:
+def test_the_queue_goes_on_with_the_map_file_the_condition_and_the_frame_time(
+    make_page, qtbot, tmp_path, monkeypatch
+) -> None:
+    """A queue that is cut keeps the page's map file, condition and frame time (#2644).
+
+    The page names the map file from the working folder, and the next window opens in another.
+    """
+    folder = batch_helpers._folder(tmp_path, 3)
+    map_helpers.make_map(tmp_path / "map")
+    project = tmp_path / "experiment.tether"
+    monkeypatch.chdir(tmp_path)
+    first = make_page()
+    first.set_registration("map-file", "map/beads.npz")
+    first.set_condition("ribosome")
+    first.set_frame_time("0.25")
+    first.queue.add([folder])
+    first.queue.idealize_box.setChecked(False)
+    _into(monkeypatch, project)
+    reached, go = _hold(monkeypatch, "add_movie_to_project")
+    assert first.queue.start() is True
+    qtbot.waitUntil(reached.is_set, timeout=30_000)
+    first.preview_busy.cancel_button.click()
+    go.set()
+    _wait(qtbot, first)
+    assert _states(first) == [DONE, WAITING, WAITING]
+    assert first.condition_combo.findText("ribosome") == 0  # as after Extract…
+    first.close()
+
+    from tether.services.recipe import read_recipe
+
+    kept = read_recipe(queue_mod.queue_path()).steps[0].request
+    assert Path(kept.map_path).resolve() == (tmp_path / "map" / "beads.npz").resolve()
+    assert (kept.condition, kept.frame_time) == ("ribosome", 0.25)
+
+    monkeypatch.chdir(folder)
+    second = make_page()
+    queue = second.queue
+    assert queue.note.endswith(
+        "Its movies get the channel map file beads.npz, the condition ribosome, the frame time "
+        "0.25 s where the file records none."
+    )
+    queue.start_button.click()  # the page of this window has none of the three
+    _wait(qtbot, second)
+    assert _states(second) == [DONE] * 3
+    assert "Its movies get" not in queue.note
+
+    batch = tmp_path / "batch" / "experiment.tether"
+    run(
+        BatchRequest(
+            movies=(str(folder),),
+            into=str(batch),
+            idealize=False,
+            map_path=str(tmp_path / "map" / "beads.npz"),
+            condition="ribosome",
+            frame_time=0.25,
+        )
+    )
+    records = map_helpers.movie_records(project)
+    assert records == map_helpers.movie_records(batch)
+    assert {record["profile"]["map_source"] for record in records.values()} == {"beads.npz"}
+    assert {record["frame_time"] for record in records.values()} == {(0.25, "user")}
+
+
+def test_the_queue_takes_no_condition_and_no_frame_time_from_an_empty_page(
+    make_page, tmp_path
+) -> None:
     page = make_page()
     page.queue.add([_movie_b(tmp_path)])
-    page.set_registration("map-file", tmp_path / "map.npz")
+    assert queue_mod.page_values_text(_request(page, tmp_path)) == ""
+    page.set_condition("  ")
+    request = _request(page, tmp_path)
+    assert (request.map_path, request.condition, request.frame_time) == (None, None, None)
+
+
+def test_the_queue_takes_no_frame_time_that_the_import_dock_gave_for_one_movie(
+    make_page, qtbot, tmp_path
+) -> None:
+    page = make_page()
+    movie = _movie_b(tmp_path)
+    page.queue.add([movie])
+    page.set_movie(movie, frame_time=0.1)
+    assert _request(page, tmp_path).frame_time is None  # before the page has read the movie
+    qtbot.waitUntil(lambda: page.frame_time_field.text() == "0.1", timeout=10_000)
+    assert _request(page, tmp_path).frame_time is None
+    page.set_frame_time("0.2")  # typed on the page, so it is for every movie of the queue
+    assert _request(page, tmp_path).frame_time == 0.2
+    page.set_movie(tmp_path / "other.tif", frame_time=0.1)
+    assert _request(page, tmp_path).frame_time is None
+
+
+def test_values_that_the_queue_cannot_use_are_refused_in_words_of_the_page(
+    make_page, tmp_path
+) -> None:
+    page = make_page()
+    page.queue.add([_movie_b(tmp_path)])
+    page.set_frame_time("fast")
     assert page.queue.start() is False
-    assert page.messages[-1].startswith("Extraction queue not started: it takes no channel map")
+    assert page.messages[-1] == (
+        "Extraction queue not started: the frame time must be a number of seconds above zero, "
+        "or empty, not 'fast'"
+    )
+    page.set_frame_time("")
+    page.set_registration("map-file", tmp_path / "map.npz")
+    page.set_field("channel_layout", "top-bottom")
+    assert page.queue.start() is False
+    assert page.messages[-1] == (
+        "Extraction queue not started: the Channel map file (.npz) sets where the two channels "
+        "are. Set Channel layout to (none)"
+    )
+
+
+def test_a_map_file_that_cannot_be_used_is_named_in_words_of_the_window(
+    make_page, qtbot, tmp_path, monkeypatch
+) -> None:
+    junk = tmp_path / "junk.npz"
+    junk.write_bytes(b"not a map")
+    page = make_page()
+    page.queue.add([_movie_b(tmp_path)])
+    page.set_registration("map-file", junk)
+    _into(monkeypatch, tmp_path / "experiment.tether")
+    page.queue.start_button.click()
+    _wait(qtbot, page)
+    assert _states(page) == [FAILED]
+    for text in (_cells(page, 3)[0], page.queue.summary_text):
+        assert "could not use the channel map file junk.npz" in text and "--map" not in text
 
 
 def test_the_queue_is_saved_as_a_recipe_and_its_summary_as_text(

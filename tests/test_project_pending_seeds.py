@@ -259,6 +259,50 @@ def test_a_seed_that_a_correction_took_elsewhere_is_not_replaced(store) -> None:
     assert P.pending_seeds(path) == {moved.condition_id(): first}
 
 
+def test_a_recorded_seed_follows_a_corrected_condition(store) -> None:
+    """A model of the old condition has the record; the corrected one trains on its labels."""
+    from tether.io.filename import ConditionKey
+    from tether.project.conditions import rekey_condition
+    from tether.project.labels import set_curation_label
+
+    path, _, cond_b = store
+    record = _seed(path, cond_b, _record(path))
+    assert P.settle_seed(path, cond_b, record)
+    key = ConditionKey(construct_variant="corrected", dye="cy3cy5")
+    rekey_condition(path, cond_b, key)
+    new = key.condition_id()
+    before = _digest(path)
+    assert P.condition_seeds(path) == {new: (P.ConditionSeed(record, waiting=False),)}
+    assert P.pending_seeds(path) == {}  # it waits for no model
+    assert P.settle_seed(path, new, record) is False  # the model of the new one has it too
+    assert _digest(path) == before
+    for molecule in _keys(path, new):
+        set_curation_label(path, molecule, 1)
+    assert P.condition_seeds(path) == {}  # no label of the seed trains
+
+
+def test_a_waiting_seed_comes_before_a_newer_one_that_a_model_has(store) -> None:
+    from tether.project.conditions import read_condition_keys, rekey_condition, sync_conditions
+
+    path, cond_a, cond_b = store
+    sync_conditions(path)
+    oldest = _seed(path, cond_a, _record(path, T1))
+    _labels(path, _keys(path, cond_a)[1:], T2)  # one molecule keeps the label of the first
+    middle = _record(path, T2)
+    P.add_pending_seed(path, cond_a, middle)
+    newest = _seed(path, cond_b, _record(path, T3))
+    assert P.settle_seed(path, cond_b, newest)
+    rekey_condition(path, cond_b, read_condition_keys(path)[cond_a], confirm=True)
+
+    def seeds():
+        return [(seed.record, seed.waiting) for seed in P.condition_seeds(path)[cond_a]]
+
+    assert seeds() == [(middle, True), (oldest, True), (newest, False)]
+    assert P.settle_seed(path, cond_a, middle)
+    assert _states(path) == ["replaced", "recorded", "recorded"]
+    assert seeds() == [(newest, False), (middle, False), (oldest, False)]
+
+
 def test_a_failed_append_leaves_no_blank_row(store, monkeypatch) -> None:
     path, _, cond_b = store
     record = _seed(path, cond_b, _record(path))

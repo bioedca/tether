@@ -61,8 +61,8 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   and the background ring of every spot, marks the spots at an edge and the overlapping ones,
   and shows the preview traces of the molecules the user selects, before the run.
 * The **Queue** view ([`ExtractionQueue`][tether.gui.extraction_queue.ExtractionQueue], #645)
-  runs many movies into one project with the registration and the options of the page, one
-  after another, and shows the state of each on its row.
+  runs many movies into one project with the registration, the options, the condition and the
+  frame time of the page, one after another, and shows the state of each on its row.
 * While a preview or an extraction runs, the action bar shows a busy mark with **Cancel**, and
   **Preview** and **Extract…** are disabled, so a second click starts no second run (#1948).
   **Cancel** of a preview frees the page at once and nothing of that preview is shown. Its
@@ -125,7 +125,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from tether.gui.messages import EmptyState
+from tether.gui.messages import EmptyState, Level
 from tether.gui.preferences import DialogFolders
 from tether.gui.registration_dialog import (
     OVER_GATE_MEANING,
@@ -182,6 +182,7 @@ __all__ = [
     "OptionText",
     "half_lines",
     "half_means",
+    "mapped_acceptor_half",
     "correct_swapped_halves",
     "movie_filter",
     "movie_summary",
@@ -191,6 +192,7 @@ __all__ = [
     "preview_overlays",
     "plan_text",
     "preview_result_lines",
+    "publish_level",
     "publish_text",
     "registration_text",
     "stage_text",
@@ -931,7 +933,7 @@ class ExtractionSection:
     def __init__(
         self,
         *,
-        status: Callable[[str], None],
+        status: Callable[..., None],
         open_project: Callable[[Path], object] | None = None,
         window: Any = None,
         folders: DialogFolders | None = None,
@@ -949,7 +951,7 @@ class ExtractionSection:
         # The options form follows the detail level (#1946): the shell's DetailLevel, read
         # now and followed on its ``changed``; Simple, the default level, without one.
         self._expert = detail is not None and bool(detail.expert)
-        self._status = status
+        self._status = status  # with a publish, it takes the level of a line too (#2650)
         self._open_project = open_project
         self._open_in_curate = open_in_curate
         # The open project as the window last gave it (#352): its path, whether this window
@@ -1107,6 +1109,7 @@ class ExtractionSection:
         self._stage_table.horizontalHeader().setStretchLastSection(True)
         self._stage_table.verticalHeader().setVisible(False)
         self._stage_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._stage_table.setTabKeyNavigation(False)  # Tab leaves the table (#2634)
         # Every stage shows, with no scroll bar of the table's own: the table is as tall as
         # its rows (#1947), and a long detail is cut, whole in its tooltip.
         header = self._stage_table.horizontalHeader()
@@ -1859,6 +1862,11 @@ class ExtractionSection:
         """Type ``name`` as the **Condition** of the movie (#1951)."""
         self._condition_combo.setEditText(name)
 
+    def _remember_condition(self, name: str | None) -> None:
+        """Put a condition that an extraction used in the list of **Condition** (#1951)."""
+        if name and self._condition_combo.findText(name) < 0:
+            self._condition_combo.addItem(name)
+
     def set_frame_time(self, text: str) -> None:
         """Type ``text`` as the **Frame time**, as the user does; not once the file gives one."""
         if self._frame_time_field.isReadOnly():
@@ -1901,31 +1909,41 @@ class ExtractionSection:
 
     def _project_values(self) -> dict[str, Any] | None:
         """Read the **Project** group into request fields, or say why not (#1951)."""
-        import math
-
         name = self._condition_combo.currentText().strip()
         if not name:
             self._error_label.setText("Not extracted: name the condition under Project first")
             return None
+        try:
+            return {"condition": name, "frame_time": self._frame_time_value()}
+        except ValueError as exc:
+            self._error_label.setText(f"Not extracted: {exc}")
+            return None
+
+    def _frame_time_value(self, *, typed_only: bool = False) -> float | None:
+        """Return the frame time that the user gave, or ``None``; `ValueError` says why not.
+
+        ``typed_only`` leaves out the one that the Import dock gave with its movie.
+        """
+        import math
+
         # The field counts only for the movie it was filled or typed for: one chosen since
         # then, its summary not yet read, takes the Import dock's value, else none.
         own = self._frame_time_movie == (self._movie_field.text().strip() or None)
         typed = own and self._frame_time_typed_by_user
         # A frame time typed in the Import dock counts before the movie's summary is read.
-        frame_time = None if typed else self.given_frame_time()
+        frame_time = None if typed or typed_only else self.given_frame_time()
         text = self._frame_time_field.text().strip()
-        if own and text and not self._frame_time_field.isReadOnly():
+        counts = typed if typed_only else own
+        if counts and text and not self._frame_time_field.isReadOnly():
             try:
                 frame_time = float(text)
             except ValueError:
                 frame_time = math.nan
             if not (math.isfinite(frame_time) and frame_time > 0.0):
-                self._error_label.setText(
-                    f"Not extracted: the frame time must be a number of seconds above zero, "
-                    f"or empty, not {text!r}"
+                raise ValueError(
+                    f"the frame time must be a number of seconds above zero, or empty, not {text!r}"
                 )
-                return None
-        return {"condition": name, "frame_time": frame_time}
+        return frame_time
 
     def set_registration(self, source: str, path: str | PathLike[str] | None = None) -> None:
         """Set the registration source (one of [`REGISTRATION_SOURCES`][]) and its file."""
@@ -2510,7 +2528,7 @@ class ExtractionSection:
             return line
         result: PublishResult = outcome.value
         line = publish_text(Path(inputs.movie).name, result)
-        self._show_extraction(result, inputs, line)
+        self._show_extraction(result, inputs, line, publish_level(result))
         return line
 
     def _ask_over_gate(
@@ -2595,14 +2613,20 @@ class ExtractionSection:
         self._after_extract(result, cancelled=cancelled)
 
     def _show_extraction(
-        self, result: ExtractResult | PublishResult, inputs: _Inputs, text: str
+        self,
+        result: ExtractResult | PublishResult,
+        inputs: _Inputs,
+        text: str,
+        line_level: Level | None = None,
     ) -> None:
-        """Fill the result panel for ``result``, ``text`` its first line, and offer to open it."""
+        """Fill the result panel for ``result``, ``text`` its first line, and offer to open it.
+
+        ``line_level`` is the level of the line in the window, or ``None`` to read it from ``text``.
+        """
         self._result = result
         summary = result.summary
         assert summary is not None  # noqa: S101 - the page never asks for count_only
-        if summary.condition_name and self._condition_combo.findText(summary.condition_name) < 0:
-            self._condition_combo.addItem(summary.condition_name)
+        self._remember_condition(summary.condition_name)
         self._result_label.setText(text)
         self._registration_label.setText(registration_text(summary))
         lines = tag_lines(summary.molecule_tags)
@@ -2620,12 +2644,16 @@ class ExtractionSection:
                     summary,
                     donor_side=inputs.profile.donor_side,
                     map_file=map_file,
+                    acceptor_half=mapped_acceptor_half(summary),
                     added=inputs.into is not None,
                 )
                 sentence = f"{sentence}; {remedy}"
             self._show_donor_side(f"{_donor_side_prefix(level, summary)}{sentence}.", summary)
         self._open_button.setHidden(self._opener() is None)
-        self._status(text)
+        if line_level is None:
+            self._status(text)
+        else:
+            self._status(text, line_level)
 
     def _build_feature_option(self, layout: Any) -> None:
         """Add the check box that computes the feature values after an extraction (#1967)."""
@@ -2724,16 +2752,37 @@ class ExtractionSection:
     # --- the queue ------------------------------------------------------------------
 
     def _queue_settings(self, movie: str) -> dict[str, Any] | None:
-        """Return the ``batch`` fields of the form, or ``None`` after saying why not (#645)."""
+        """Return the ``batch`` fields of the form, or ``None`` after saying why not (#645).
+
+        The condition and the frame time are those of each movie of the queue (#2644). Without
+        a name in **Condition**, each movie keeps the condition of its file name. A frame time
+        counts only if the user typed it on this page: the Import dock gives one for its own
+        movie, and another movie of the queue can have another. The path of a map file or a
+        ``.tmap`` is absolute, so that the kept queue finds it from any folder.
+        """
         inputs = self._read_inputs(movie)
-        if inputs is not None and inputs.source != "map-file":
-            return {
-                "tmap": _source_kwargs(inputs)["tmap"],
-                **inputs.profile.extraction_values(),
-            }
-        why = self._error_label.text().removeprefix("Not started: ")
-        if inputs is not None:
-            why = "it takes no channel map file (.npz). Choose another source of the registration"
+        if inputs is None:
+            why = self._error_label.text().removeprefix("Not started: ")
+        elif inputs.source != "native" and inputs.profile.channel_layout is not None:
+            why = (
+                f"the {_SOURCE_LABELS[inputs.source]} sets where the two channels are. Set "
+                f"{OPTION_TEXTS['channel_layout'].label} to (none)"
+            )
+        else:
+            try:
+                frame_time = self._frame_time_value(typed_only=True)
+            except ValueError as exc:
+                why = str(exc)
+            else:
+                maps = _source_kwargs(inputs).items()
+                return {
+                    **{
+                        name: None if path is None else os.path.abspath(path) for name, path in maps
+                    },
+                    "condition": self._condition_combo.currentText().strip() or None,
+                    "frame_time": frame_time,
+                    **inputs.profile.extraction_values(),
+                }
         self._status(f"Extraction queue not started: {why}")
         return None
 
@@ -2780,6 +2829,7 @@ class ExtractionSection:
             why = self._open_refusal or "this window adds no movie to a project"
             self._status(f"Extraction queue not started: {why}")
             return False
+        self._remember_condition(request.condition)
         stage = _Stage()
         watch.on_stage = partial(stage.report, None)
         text = f"Extracting {len(request.movies)} movie(s)…"
@@ -2966,36 +3016,91 @@ def _donor_side_prefix(level: str, summary: ExtractionSummary) -> str:
     return "Donor side: "
 
 
+def mapped_acceptor_half(summary: ExtractionSummary) -> str | None:
+    """Return the half of the frame that a run with a map read the acceptor from (#2650).
+
+    ``"left"``, ``"right"``, ``"top"`` or ``"bottom"``, from the spots that the project of
+    ``summary`` holds for its movie, in the camera frame: a map's own crops can be read after a
+    turn or a flip. ``None`` for a native fit, whose options name the half, and when the spots
+    do not tell: they or the movie file cannot be read, or the middle of the frame, where a
+    native fit cuts it, does not part the two channels.
+    """
+    if summary.registration_source == "native":
+        return None
+    from tether.services.base import RequestRefused
+    from tether.services.movie_import import describe_movie
+    from tether.services.movies import read_project_movies
+
+    try:
+        movies = read_project_movies(summary.output_path).movies
+        movie = next((m for m in movies if m.movie_id == summary.movie_id), None)
+        if movie is None or not movie.available or not len(movie.donor_xy):
+            return None
+        height, width = describe_movie(movie.path).frame_shape  # opens the file, reads no pixel
+    except (OSError, KeyError, ValueError, RequestRefused):
+        return None
+    donor, acceptor = movie.donor_xy, movie.acceptor_xy
+    # The channels are apart along the axis on which the acceptor lies farthest from its donor.
+    apart = abs((acceptor - donor).mean(axis=0))
+    axis, size, names = (
+        (0, width, ("left", "right")) if apart[0] > apart[1] else (1, height, ("top", "bottom"))
+    )
+    # A native fit cuts an even number of pixels in two; pixel centres count from 0.
+    middle = size // 2 - 0.5
+    if acceptor[:, axis].max() < middle < donor[:, axis].min():
+        return names[0]
+    if donor[:, axis].max() < middle < acceptor[:, axis].min():
+        return names[1]
+    return None
+
+
 def swapped_remedy(
     summary: ExtractionSummary,
     *,
     donor_side: str,
     map_file: str | None = None,
+    acceptor_half: str | None = None,
     added: bool = False,
 ) -> str:
     """Return how to correct swapped halves, in the names of the page's controls (#2503).
 
     ``tether extract`` prints the same remedies with its own options
     ([`describe`][tether.imaging.side_check.DonorSideCheck.describe]). ``donor_side`` is the
-    **Donor half** of the run and ``map_file`` the name of its channel map file. ``added``
-    says that the movie is in the open project: **Curation → The halves are swapped…** then
-    corrects it with its labels kept (#1953), and the controls are for the next movie.
+    **Donor half** of the run and ``map_file`` the name of its channel map file.
+    ``acceptor_half`` is where a run with a map read the acceptor
+    ([`mapped_acceptor_half`][]), which is the donor half of a native fit; without it, the text
+    says where to see it (#2650). ``added`` says that the movie is in the open project:
+    **Curation → The halves are swapped…** then corrects it with its labels kept (#1953), and
+    the controls are for the next movie.
     """
     layout = summary.channel_layout
     if summary.registration_source != "native":
         wrong = "check the channel order of the .tmap"
         if map_file is not None:
             # A new fit alone leaves the old file in Map file. The Import dock has controls of
-            # the same two names, so the window is named first.
+            # the same two names, so the window is named first. That window opens with no bead
+            # file when the map was made in an earlier session (#2650).
             wrong = (
                 f"check the channel order of the channel map {map_file}. If it is wrong, choose "
-                f"{MAKE_MAP_MENU}; in that window, set Channels to the other order, fit again and "
-                "click Use in extraction"
+                f"{MAKE_MAP_MENU}; in that window, first choose the bead file with Choose… if "
+                "Bead file shows None chosen, then set Channels to the other order, fit again "
+                "and click Use in extraction"
             )
-        change = (
-            f"{wrong}. Or choose {_SOURCE_LABELS['native']} in Registration and set "
-            f"{OPTION_TEXTS['donor_side'].label}"
-        )
+        half = OPTION_TEXTS["donor_side"].label
+        if acceptor_half in ("left", "right"):
+            native = f"set {half} to {acceptor_half}"
+        elif acceptor_half is not None:  # Donor half is for two halves side by side
+            native = (
+                f"set {OPTION_TEXTS['channel_layout'].label} to top-bottom and "
+                f"{OPTION_TEXTS['channel_layout_donor'].label} to {acceptor_half}"
+            )
+        else:
+            native = (
+                f"set {half} to the half where the Movie panel of Curate shows the acceptor "
+                "spots of this movie. If that half has donor spots too, set "
+                f"{OPTION_TEXTS['channel_layout'].label} to top-bottom or rectangles instead"
+            )
+        change = f"{wrong}. Or choose {_SOURCE_LABELS['native']} in Registration and {native}"
     elif layout is None:
         other = "right" if donor_side == "left" else "left"
         change = f"set {OPTION_TEXTS['donor_side'].label} to {other}"
@@ -3067,6 +3172,16 @@ def publish_text(movie: str, result: PublishResult) -> str:
     if result.feature_error:
         return f"{text}. {_features_missing(result.feature_error)}"
     return text
+
+
+def publish_level(result: PublishResult) -> Level:
+    """Return the level of the line of [`publish_text`][] in the window (#2650).
+
+    Feature values that were not computed are a warning, which the window holds. It is not read
+    from the text, whose start only says that the movie is in the project and names files. A
+    write that computes no feature values may return a result with no ``feature_error``.
+    """
+    return Level.WARNING if getattr(result, "feature_error", "") else Level.INFO
 
 
 def _features_missing(why: str) -> str:

@@ -179,3 +179,127 @@ def test_a_read_only_shell_refuses_the_confirmation(shell, reextracted, monkeypa
     assert page.confirm_selected() is None
     assert "Nothing was confirmed" in page.status_text
     assert carried_molecule_keys(project) == {stayed}
+
+
+MOVIE = "mov-3f2b8c1e-5a47-4d19-9e60-7c1d2b8a4f35"
+
+
+def _molecule(number, *, confirmed=()):
+    done = f"key-{number:04d}" in confirmed
+    return gr.ReconciledMolecule(
+        group="carried",
+        molecule_key=f"key-{number:04d}",
+        molecule_id=f"mol-{number}",
+        donor_xy=(1.0, 1.0),
+        curation_label=1,
+        category="folded",
+        analysis_window=(0, 0),
+        labeler="original",
+        labelled_utc=T0,
+        confirmed_by="reviewer" if done else "",
+        confirmed_utc=T0 if done else "",
+        confirmed=done,
+    )
+
+
+@pytest.fixture
+def long_page(qapp, qtbot):
+    """A shown page with 60 waiting molecules, whose confirmation is kept in memory."""
+    from tether.gui.generation_reconcile import GenerationReconcilePage
+
+    done: set[str] = set()
+
+    def read():
+        carried = tuple(_molecule(n, confirmed=done) for n in range(60))
+        return [gr.GenerationReconciliation(MOVIE, 2, 1, carried=carried)]
+
+    def confirm(keys):
+        done.update(keys)
+        return gr.ConfirmResult(confirmed=tuple(keys), labeler="reviewer")
+
+    page = GenerationReconcilePage(
+        read(), confirm=confirm, open_molecule=lambda _key: True, reload=read
+    )
+    qtbot.addWidget(page.dialog)
+    with qtbot.waitExposed(page.dialog):
+        page.show()
+    return page
+
+
+def _current_key(page):
+    item = page.tree.currentItem()
+    return None if item is None else page._data(item)[1]  # noqa: SLF001
+
+
+def _selected(page):
+    return [page._data(i)[1] for i in page.selected_items()]  # noqa: SLF001
+
+
+def test_the_mark_is_in_view_at_the_first_size(long_page) -> None:
+    tree = long_page.tree
+    mark = long_page.COLUMNS.index("Mark")
+    header = tree.header()
+    assert header.sectionViewportPosition(mark) >= 0
+    right = header.sectionViewportPosition(mark) + header.sectionSize(mark)
+    assert right <= tree.viewport().width()
+    assert header.sectionSize(mark) >= tree.sizeHintForColumn(mark)  # its text is whole
+
+    # The line of the movie goes across the columns, and a tooltip has it too.
+    movie = tree.topLevelItem(0)
+    assert movie.isFirstColumnSpanned()
+    assert movie.text(0) == movie.toolTip(0) == f"{MOVIE}: generation 2 against 1"
+    assert tree.fontMetrics().horizontalAdvance(movie.text(0)) < tree.viewport().width()
+
+
+def test_confirm_selected_keeps_the_place_and_goes_to_the_next_waiting(long_page) -> None:
+    page, bar = long_page, long_page.tree.verticalScrollBar()
+    bar.setValue(20)
+    assert bar.value() == 20
+    page.select_keys(["key-0022", "key-0024"])
+    assert page.confirm_selected().confirmed == ("key-0022", "key-0024")
+    assert bar.value() == 20
+    assert _current_key(page) == "key-0025" and _selected(page) == []
+
+    # The shell reads the lists again after each write: that keeps the place and a selection.
+    page.set_reconciliations(page.reconciliations)
+    assert bar.value() == 20
+    assert _current_key(page) == "key-0025" and _selected(page) == []
+
+    page.select_keys(["key-0030"])
+    page.set_reconciliations(page.reconciliations)
+    assert _selected(page) == ["key-0030"]
+
+    # After the last row, the next one is the first that waits; it is scrolled into view.
+    page.select_keys(["key-0059"])
+    page.confirm_selected()
+    assert _current_key(page) == "key-0000"
+    row = page.tree.visualItemRect(page.tree.currentItem())
+    assert page.tree.viewport().rect().contains(row.center())
+
+    # When none waits, the last confirmed one is current.
+    waiting = page.waiting_keys()
+    page.select_keys(waiting)
+    page.confirm_selected()
+    assert page.waiting_keys() == [] and _current_key(page) == waiting[-1]
+
+
+def test_a_double_click_confirms_only_the_selected_molecule(long_page, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    button, left = long_page._confirm_selected_button, QtCore.Qt.MouseButton.LeftButton  # noqa: SLF001
+    long_page.select_keys(["key-0003"])
+    qtbot.mouseClick(button, left)
+    qtbot.mouseDClick(button, left)  # only the second press, so the release follows
+    qtbot.mouseRelease(button, left)
+    waiting = long_page.waiting_keys()
+    assert "key-0003" not in waiting and len(waiting) == 59
+    assert not button.isEnabled() and _current_key(long_page) == "key-0004"
+
+
+def test_a_new_read_of_the_lists_keeps_a_closed_group_closed(long_page) -> None:
+    movie = long_page.tree.topLevelItem(0)
+    movie.child(1).setExpanded(False)
+    long_page.set_reconciliations(long_page.reconciliations)
+    movie = long_page.tree.topLevelItem(0)
+    assert movie.isExpanded() and movie.child(0).isExpanded()
+    assert not movie.child(1).isExpanded()
