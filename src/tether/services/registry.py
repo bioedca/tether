@@ -288,6 +288,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         summary="calculate the correction factors again after the evidence changed",
     ),
     ServiceCommand(
+        name=correction_events.FINISH_INITIAL_CURATION,
+        request_type=correction_events.FinishInitialCurationRequest,
+        result_type=correction_events.FinishInitialCurationResult,
+        run=correction_events.run_finish_initial_curation,
+        summary="finish the initial curation of a .tether project, so that its corrections start",
+    ),
+    ServiceCommand(
         name=correction_commands.CORRECT_RUN,
         request_type=correction_commands.CorrectRunRequest,
         result_type=correction_commands.CorrectPassResult,

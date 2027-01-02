@@ -82,6 +82,7 @@ _SAMPLE_ARGV: dict[str, list[str]] = {
     "reopen-curation": ["reopen-curation", "p.tether"],
     "calibration-changed": ["calibration-changed", "p.tether"],
     "calculate-again": ["calculate-again", "p.tether"],
+    "correct finish-initial-curation": ["correct", "finish-initial-curation", "p.tether"],
     "correct run": ["correct", "run", "p.tether"],
     "correct report": ["correct", "report", "p.tether", "gamma"],
     "correct bleedthrough": [
@@ -179,6 +180,7 @@ _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
     "reopen-curation": {"project": "p.tether"},
     "calibration-changed": {"project": "p.tether"},
     "calculate-again": {"project": "p.tether"},
+    "correct finish-initial-curation": {"project": "p.tether"},
     "correct run": {"project": "p.tether"},
     "correct report": {"project": "p.tether", "kind": "gamma"},
     "correct bleedthrough": {
@@ -254,6 +256,7 @@ def test_the_registry_names_each_command_once_with_its_types() -> None:
         "finish-review",
         "calibration-changed",
         "calculate-again",
+        "correct finish-initial-curation",
         "correct run",
         "correct report",
         "correct bleedthrough",

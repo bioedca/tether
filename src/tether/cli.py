@@ -61,6 +61,7 @@ from tether.cli_correct import (
     add_correct_approve_parser,
     add_correct_bleedthrough_parser,
     add_correct_contributor_parser,
+    add_correct_finish_initial_curation_parser,
     add_correct_override_parser,
     add_correct_report_parser,
     add_correct_run_parser,
@@ -69,6 +70,7 @@ from tether.cli_correct import (
     correct_approve_request,
     correct_bleedthrough_request,
     correct_contributor_request,
+    correct_finish_initial_curation_request,
     correct_override_request,
     correct_report_request,
     correct_run_request,
@@ -76,6 +78,7 @@ from tether.cli_correct import (
     run_correct_approve,
     run_correct_bleedthrough,
     run_correct_contributor,
+    run_correct_finish_initial_curation,
     run_correct_override,
     run_correct_report,
     run_correct_run,
@@ -2964,6 +2967,11 @@ _ROUTES: dict[str, _Route] = {
     ),
     "calculate-again": _Route(
         _add_calculate_again_parser, _calculate_again_request, _run_calculate_again
+    ),
+    "correct finish-initial-curation": _Route(
+        add_correct_finish_initial_curation_parser,
+        correct_finish_initial_curation_request,
+        run_correct_finish_initial_curation,
     ),
     "correct run": _Route(add_correct_run_parser, correct_run_request, run_correct_run),
     "correct report": _Route(add_correct_report_parser, correct_report_request, run_correct_report),

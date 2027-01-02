@@ -68,6 +68,8 @@ from tether.services.correction_events import (
     CalculateAgainResult,
     CalibrationChangedRequest,
     CalibrationChangedResult,
+    FinishInitialCurationRequest,
+    FinishInitialCurationResult,
 )
 from tether.services.curation import LabelRejectRequest, LabelRejectResult
 from tether.services.deeplasi import DeepLasiImportRequest, DeepLasiImportResult
@@ -181,6 +183,8 @@ __all__ = [
     "ExtractResult",
     "ExtractionFields",
     "ExtractionProfile",
+    "FinishInitialCurationRequest",
+    "FinishInitialCurationResult",
     "FinishReviewRequest",
     "FinishReviewResult",
     "FitListResult",

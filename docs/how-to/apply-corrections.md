@@ -98,7 +98,8 @@ correct:
 - ANALYSIS_READY: ready, so corrected analysis is allowed
 - CALIBRATION_STALE: out of date, because the calibration evidence changed
 
-The steps are:
+In APPARENT_REVIEW, [finish the initial curation](#before-step-1-finish-the-initial-curation)
+first. The steps are:
 
 1. [Run the correction pass](#1-run-the-correction-pass-in-the-application) in the application,
    and read its result.
@@ -113,6 +114,37 @@ The steps are:
 6. [Review the traces in corrected E and finish the
    review](#6-review-the-traces-in-corrected-e-and-finish-the-review). The state is then
    ANALYSIS_READY.
+
+## Before step 1: finish the initial curation
+
+A project with no stored α or γ starts in APPARENT_REVIEW. A project that you made with
+**Extract…** or `tether extract` is one. There, the correction pass and the approval are off.
+
+!!! warning "This step cannot be undone"
+    It covers the whole project, also the movies that you extract into it later. Curate your
+    molecules first.
+
+1. In **Curate and correct**, choose **Process → Review factors**.
+2. On the **Bleedthrough** page, click **Finish initial curation**.
+3. If molecules are undecided, Tether asks first and gives their number. To go on, click
+   **Finish initial curation**. To change nothing, click **Cancel**. The undecided molecules stay
+   undecided.
+
+The state is then BLEEDTHROUGH_REQUIRED, and the button goes away. The project records who
+finished the initial curation and when. **Finish curation…** in the **Curation** menu is another
+step. It finishes one movie, and it does not change the correction state.
+
+You do not need this step in a project that has α or γ already. `tether batch` and
+[the script](#estimate-the-factors-with-a-script) make such projects.
+
+To do it from the command line, close the application first:
+
+```console
+tether correct finish-initial-curation movie.tether --by ana
+```
+
+With undecided molecules, the command refuses and gives their number. Add `--allow-undecided`
+to finish all the same.
 
 ## 1. Run the correction pass in the application
 
