@@ -10,6 +10,7 @@ a fit of all molecules, and check that:
 * the figure, the footer, the tables and the provenance give the model, the number of states and
   their levels of each layer;
 * a molecule that is not in the model of its layer is counted, and no other model is read for it;
+* a layer that curation leaves with no molecule stops the plot, also with one model for all layers;
 * a plot that needs common states is refused, and a layer with no model or a wrong state is named;
 * the fit to propose for a layer is found by the condition that the fit records, never by a name;
 * the composition file keeps the model of each layer in format version 10, and an older file is as
@@ -386,6 +387,47 @@ def test_a_layer_that_curation_leaves_empty_stops_the_plot(tmp_path, plot) -> No
     add_model(project.path, "part", [3, 4], (0.2, 0.7))
     said = compose_plot(project.path, plot, layers(project, keys, "of-mut", "part")).missing
     assert said.index("Layer 'WT'") < said.index("Layer 'Mutant'")
+
+
+@pytest.fixture(scope="module")
+def rejected(tmp_path_factory):
+    """The project of ``store`` with each molecule of WT rejected, for tests that only read it."""
+    project, keys = build(tmp_path_factory.mktemp("rejected"))
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules/table"][:]
+        table["curation_label"][:3] = int(CurationLabel.REJECT)
+        f["molecules/table"][:] = table
+    return project, keys
+
+
+@pytest.mark.parametrize("plot", [s.id for s in PLOTS if s.needs_model])
+def test_one_model_for_all_layers_stops_at_a_rejected_layer_in_the_same_words(
+    rejected, plot
+) -> None:
+    project, keys = rejected
+    plain = layers(project, keys, None, None)
+    outcome = compose_plot(project.path, plot, plain, model_name="every")
+    assert not outcome.drawn
+    assert outcome.missing == (
+        f"{service.plot_spec(plot).title} cannot be drawn. "
+        "Layer 'WT' has no molecule that the plot can draw after curation."
+    )
+    own = compose_plot(project.path, plot, layers(project, keys, "every", "every"))
+    assert own.missing == outcome.missing
+    # The other layer alone is drawn, and so is WT with the rejected molecules.
+    assert compose_plot(project.path, plot, plain[1:], model_name="every").drawn
+    every = compose_plot(project.path, plot, plain, model_name="every", include_rejected=True)
+    assert every.drawn, every.missing
+    assert [len(entry.molecule_ids) for entry in every.molecules] == [3, 3]
+
+
+def test_each_layer_that_curation_leaves_empty_is_named(rejected) -> None:
+    project, keys = rejected
+    first, second = layers(project, keys[:3] + keys[:3], None, None)
+    outcome = compose_plot(project.path, DWELL, [first, second], model_name="every")
+    assert "Layer 'WT' has no" in outcome.missing and "Layer 'Mutant' has no" in outcome.missing
+    # A plot that reads no model is as it was.
+    assert compose_plot(project.path, E_PLOT, [first, second]).drawn
 
 
 def test_a_layer_with_no_molecule_in_its_model_is_not_drawn(store) -> None:
