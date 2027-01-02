@@ -740,6 +740,16 @@ def test_the_window_publishes_under_its_lock_and_stores_a_found_publication(setu
     assert lock.read_lock(project) is not None
 
 
+def test_a_stop_during_the_last_reads_of_the_draft_publishes_nothing(setup, held) -> None:
+    project, package, clients, how = setup
+    record_draft(held, Draft("sandbox", _ID, "https://bucket", _sha(package)))
+    token = _WindowToken(1)  # one check of the files, then the person stops the work
+    with pytest.raises(_Stop):
+        service.publish(str(project), str(package), _ID, sandbox=True, held=held, cancel=token)
+    assert not any(call.startswith("publish") for client in clients for call in client.calls)
+    assert service.project_deposits(project)[0].is_draft
+
+
 @pytest.mark.parametrize(
     ("error", "kind"),
     [

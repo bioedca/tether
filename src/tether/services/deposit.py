@@ -857,6 +857,11 @@ def publish(
     later = command_line("status", project, options=given, sandbox=sandbox)
 
     def work(held: Project, guard: Callable[[], None]) -> DepositPublishResult:
+        def confirm() -> None:
+            if cancel is not None:
+                cancel.raise_if_cancelled()  # the last reads of the draft ask no token
+            guard()
+
         guard()
         try:
             publication = client.publish(
@@ -864,7 +869,7 @@ def publish(
                 folder,
                 manifest_sha256=sha,
                 cancel=_lock_keeper(held, guard, cancel=cancel, session=session),
-                confirm=guard,
+                confirm=confirm,
                 **observers,
             )
         except lock.LockError as exc:
