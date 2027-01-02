@@ -1,0 +1,161 @@
+/*
+ * SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The design tokens of the documentation site (#1553), and the base parts that use them. The
+ * values are those of the tables "Colors", "Type" and "Shape and space" of
+ * docs/maintainers/site-design.md. tests/test_docs_site_tokens.py compares the two files, so
+ * change a value in both. Other stylesheets read a token with var() and do not repeat its value.
+ *
+ * mkdocs.yml loads this file last. A rule here thus wins over a rule of the same specificity
+ * in site.css, and a part of a page needs a more specific selector than a base part.
+ */
+
+/* --- Colors: one value for each scheme ------------------------------------------------------ */
+
+[data-md-color-scheme="default"] {
+  --tether-page: #fbfbfa; /* the ground of each page */
+  --tether-tile: #f2f4f5; /* reader statement, code block, table head, picture, video */
+  --tether-text: #121417; /* body text, headings, links */
+  --tether-text-muted: #4b535a; /* labels, captions, sidebar items that are not current */
+  --tether-line: #d5dadd; /* thin borders, the line of the sidebar */
+  --tether-line-strong: #b6bdc2; /* the rule of a note */
+  --tether-strong: #121417; /* buttons, dots, step numbers, the rule of a warning */
+  --tether-strong-text: #fbfbfa; /* the text of a button, the number in a dot */
+  --tether-band: #121417; /* the ink band: header, home banner, footer */
+  --tether-band-text: #f2f4f5; /* header text, banner text */
+  --tether-band-text-muted: #b6bdc2; /* footer text, the banner lead */
+  --tether-band-line: #343a40; /* the lower edge of the header */
+}
+[data-md-color-scheme="slate"] {
+  --tether-page: #14171b;
+  --tether-tile: #1f2327; /* lighter than the page */
+  --tether-text: #f2f4f5;
+  --tether-text-muted: #b6bdc2;
+  --tether-line: #2b3036;
+  --tether-line-strong: #4b535a;
+  --tether-strong: #f2f4f5;
+  --tether-strong-text: #0d0f12;
+  --tether-band: #0d0f12;
+  --tether-band-text: #f2f4f5;
+  --tether-band-text-muted: #b6bdc2;
+  --tether-band-line: #2b3036;
+}
+
+/*
+ * These read a property that the scheme or the theme sets on <body>, so they are set there too.
+ * The theme's own variables for the base parts take their color from the tokens.
+ */
+[data-md-color-scheme] {
+  /* The ground of code in a sentence: the text color at 9 %. */
+  --tether-code-ground: color-mix(in srgb, var(--tether-text) 9%, transparent);
+
+  /* The font families of today. #1554 changes them to the families of the design. */
+  --tether-heading-font: "Red Hat Display", var(--md-text-font-family);
+  --tether-body-font: var(--md-text-font-family);
+  --tether-code-font: var(--md-code-font-family);
+
+  --md-default-bg-color: var(--tether-page);
+  --md-default-fg-color: var(--tether-text);
+  --md-default-fg-color--light: var(--tether-text-muted);
+  --md-typeset-color: var(--tether-text);
+  --md-typeset-a-color: var(--tether-text);
+}
+
+/* --- Type, shape and space: the same in the two schemes ------------------------------------- */
+
+:root {
+  /* An `em` here is the size of the text around the part: 17 px in the text of a page. */
+  --tether-title-size: 2.15em; /* page title */
+  --tether-section-size: 1.42em; /* section title, h2 */
+  --tether-subsection-size: 1.14em; /* subsection title, h3 */
+  --tether-banner-size: 2.7em; /* the title of the home banner */
+  --tether-heading-weight: 500;
+
+  --tether-label-size: 0.74em; /* page-type label, reader statement label, callout label */
+  --tether-label-weight: 700;
+  --tether-label-spacing: 0.17em; /* a label is in capitals */
+
+  --tether-body-size: 0.85rem; /* 17 px: 1rem is 20 px, see the rule for html below */
+  --tether-body-weight: 400;
+  --tether-body-line-height: 1.7;
+  --tether-measure: 41em; /* the longest line of text */
+  --tether-code-size: 0.87em;
+
+  --tether-corner-small: 10px; /* code blocks, tables, sidebar items */
+  --tether-corner-tile: 18px; /* tiles, the reader statement, pictures, videos */
+  --tether-corner-full: 999px; /* half of the height: buttons, search field, version menu */
+  --tether-space: 18px; /* the unit: a margin or a padding is a multiple of it */
+}
+
+/* --- The base parts ------------------------------------------------------------------------- */
+
+@media screen {
+  /*
+   * The theme makes 1rem larger from a window width of 1600 px (22 px) and of 2000 px (24 px).
+   * The design has one size for body text, so 1rem stays at 20 px at each width. It is a
+   * percentage, so a larger text size that the reader sets in the browser still has its effect.
+   */
+  html {
+    font-size: 125%;
+  }
+  .md-content__inner {
+    font-size: var(--tether-body-size);
+    line-height: var(--tether-body-line-height);
+  }
+}
+.md-content__inner {
+  font-weight: var(--tether-body-weight);
+}
+
+/* A line of text. A table, a code block and a picture can be wider. */
+.md-typeset :is(p, li, dt, dd, blockquote, h1, h2, h3, h4, h5, h6) {
+  max-width: var(--tether-measure);
+}
+
+.md-typeset :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--tether-text);
+}
+.md-typeset :is(h1, h2, h3) {
+  font-weight: var(--tether-heading-weight);
+}
+.md-typeset h1 {
+  margin: 0 0 calc(2 * var(--tether-space));
+  font-size: var(--tether-title-size);
+}
+.md-typeset h2 {
+  margin: calc(3 * var(--tether-space)) 0 var(--tether-space);
+  font-size: var(--tether-section-size);
+}
+.md-typeset h3 {
+  margin: calc(2 * var(--tether-space)) 0 var(--tether-space);
+  font-size: var(--tether-subsection-size);
+}
+.md-typeset h2 + h3 {
+  margin-top: var(--tether-space);
+}
+.md-content__inner > :is(p, ul, ol) {
+  margin-block: var(--tether-space);
+}
+
+/*
+ * A link has the color of the text, also below the pointer. The underline of brand.css tells it
+ * from the text, and gets thicker below the pointer and with the keyboard focus (#674).
+ */
+.md-typeset a:is(:hover, :focus),
+.md-typeset a:is(:hover, :focus) code {
+  color: var(--tether-text);
+}
+
+/* Code in a sentence. :where() adds no specificity, so a part can set its own code style. */
+.md-typeset :where(:not(pre)) > code:where(:not(.doc-symbol)) {
+  font-size: var(--tether-code-size);
+  color: var(--tether-text);
+  background-color: var(--tether-code-ground);
+}
+
+/* The section rule: the beam row of brand.css, in the text color, two units from the text. */
+.md-typeset hr {
+  margin: calc(2 * var(--tether-space)) 0;
+  color: var(--tether-text);
+}

@@ -98,11 +98,11 @@
 .md-typeset .admonition.warning:focus-within {
   box-shadow: none;
 }
-/* The label: Red Hat Display 700 in capitals, 0.74 of the body text (0.8rem in Material). */
+/* The label: Red Hat Display 700 in capitals, 0.74 of the body text (0.85rem, tokens.css). */
 .md-typeset .admonition.note > .admonition-title,
 .md-typeset .admonition.warning > .admonition-title {
   font-family: "Red Hat Display", var(--md-text-font-family);
-  font-size: 0.592rem;
+  font-size: 0.629rem;
   font-weight: 700;
   letter-spacing: 0.17em;
   text-transform: uppercase;
