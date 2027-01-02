@@ -203,7 +203,12 @@ def film(
         yield 3.0  # the movie panel needs some time to draw
         if (window.width(), window.height()) != SIZE:
             raise RecordError(f"the window has {window.width()} x {window.height()} pixels")
-        if app.applicationState() != QtCore.Qt.ApplicationState.ApplicationActive:
+        for _ in range(40):  # macOS can keep the window behind until a person clicks it
+            if app.applicationState() == QtCore.Qt.ApplicationState.ApplicationActive:
+                break
+            window.activateWindow()
+            yield 0.5
+        else:
             raise RecordError("the window of Tether is not at the front")
         mark = QtWidgets.QWidget(window)
         mark.setAutoFillBackground(True)
