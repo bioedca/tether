@@ -393,7 +393,7 @@ def test_a_channel_gets_its_own_steps_and_shows_its_image(page, qtbot, folder) -
 
     _use_map(page, qtbot, folder / "plain.npz")
     assert page.view is not None and not page.swap_roles() and "plain.npz" in page.message
-    assert page.apply() and not page.use_in_extraction() and "recipe" in page.message
+    assert page.apply() and page.use_in_extraction()  # the map goes with the steps (#2761)
     (request,) = page.recipe_requests()
     assert (request.donor_recipe, request.acceptor_recipe) == ("flip h", None)
 
