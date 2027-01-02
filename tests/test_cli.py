@@ -271,6 +271,47 @@ def test_batch_forwards_tmap_tdat_policy_overwrite_and_log(tmp_path, monkeypatch
     assert f"structured log: {log}" in capsys.readouterr().err
 
 
+def test_batch_forwards_the_map_file_the_condition_and_the_frame_time(
+    tmp_path, monkeypatch
+) -> None:
+    # A batch that dropped one of the three would fit a native registration, or record the
+    # condition of the file name or no frame time, with no message (#2644).
+    captured = _capture_run_batch(monkeypatch)
+    movies = [tmp_path / "movie_001.tif", tmp_path / "movie_002.tif"]
+    for movie in movies:
+        movie.write_bytes(b"x")
+    beads = tmp_path / "beads.npz"
+    argv = ["batch", *map(str, movies), "--out-dir", str(tmp_path / "out"), "--no-idealize"]
+
+    given = ["--map", str(beads), "--condition", "wild type", "--frame-time", "0.1"]
+    assert main([*argv, *given]) == 0
+
+    assert [(j.map_path, j.condition, j.frame_time) for j in captured["jobs"]] == [
+        (beads, "wild type", 0.1)
+    ] * 2
+
+    assert main(argv) == 0
+    assert [(j.map_path, j.condition, j.frame_time) for j in captured["jobs"]] == [
+        (None, None, None)
+    ] * 2
+
+
+def test_batch_refuses_a_map_file_beside_a_tmap_and_names_both(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    captured = _capture_run_batch(monkeypatch)
+    movie = tmp_path / "movie_001.tif"
+    movie.write_bytes(b"x")
+    beads, tmap, out = tmp_path / "beads.npz", tmp_path / "beads.tmap", tmp_path / "out"
+
+    rc = main(["batch", str(movie), "-d", str(out), "--map", str(beads), "--tmap", str(tmap)])
+
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert str(beads) in err and str(tmap) in err
+    assert not captured and not out.exists()
+
+
 def test_batch_defaults_reach_run_batch(tmp_path, monkeypatch) -> None:
     captured = _capture_run_batch(monkeypatch)
     m = tmp_path / "movie_001.tif"
@@ -331,6 +372,28 @@ def test_batch_real_run_applies_tmap_and_tdat_and_writes_log(tmp_path, monkeypat
     assert ("movie_010", "extract", "done") in [
         (r["movie"], r["stage"], r["status"]) for r in records
     ]
+
+
+def test_batch_real_run_with_a_map_file_matches_extract(tmp_path, capsys) -> None:
+    # The same map file, condition and frame time give a movie the same records from
+    # `tether batch` as from `tether extract` (#2644).
+    for module in ("h5py", "scipy", "skimage", "tifffile"):
+        pytest.importorskip(module)
+    import test_batch_map_file as map_helpers  # noqa: PLC0415
+    import test_extract_cli as helpers  # noqa: PLC0415
+
+    beads = map_helpers.make_map(tmp_path / "maps")
+    movie = helpers._make_movie(tmp_path, name="Bla_wt_010.tif")
+    alone, out = tmp_path / "alone.tether", tmp_path / "out"
+    given = ["--map", str(beads), "--condition", "wild type", "--frame-time", "0.1"]
+
+    assert main(["extract", str(movie), "-o", str(alone), *given]) == 0, capsys.readouterr()
+    rc = main(["batch", str(movie), "--out-dir", str(out), "--no-idealize", *given])
+    assert rc == 0, capsys.readouterr()
+
+    expected = map_helpers.movie_records(alone)
+    assert map_helpers.movie_records(out / "Bla_wt_010.tether") == expected
+    assert expected[movie.name]["frame_time"] == (0.1, "user")
 
 
 def test_batch_rejects_negative_max_restarts(tmp_path, capsys) -> None:

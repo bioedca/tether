@@ -538,11 +538,13 @@ def test_a_policy_never_replaces_what_a_person_selects_meanwhile(scanned, monkey
 
 
 def _evidence_holds(path: Path) -> list[str]:
-    """Return the report name of each approval, each one with the checksum that is on record."""
+    """Return the report name of each approval; each file, also its PNG, has its checksum."""
     names = []
     for approval in approvals.read_approvals(path):
-        ((name, checksum),) = approval.report.items()
-        assert approvals._sha256(path.with_name(name)) == checksum
+        for name, checksum in approval.report.items():
+            assert approvals._sha256(path.with_name(name)) == checksum
+        name, image = approval.report
+        assert image == Path(name).with_suffix(".png").name
         names.append(name)
     return names
 
@@ -551,7 +553,7 @@ def test_a_later_selection_never_replaces_the_evidence_of_an_earlier_one(scanned
     path, _ = scanned
     for name in ("all_vbconhmm_K2", "all_vbconhmm_K3", "all_vbconhmm_K2"):
         result = compare.select(_select(path, name))
-        assert list(result.active.approval.report) == [result.report.name]
+        assert next(iter(result.active.approval.report)) == result.report.name
     assert _evidence_holds(path) == ["fits.json", "fits-2.json", "fits-3.json"]
 
 

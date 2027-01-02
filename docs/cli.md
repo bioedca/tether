@@ -111,12 +111,8 @@ that needs no `PATH` change. In it, you
 can type `tether` by name. An example written for one shell, such as the Bash or PowerShell
 batch example, still needs that shell.
 
-On any system, add that one directory to the **end**
-of your `PATH`, and `tether` works by name in any terminal.
-[Install Tether, step 4](install.md#optional-put-the-launcher-folder-on-your-path)
-gives the line for each system. It also tells why the folder goes at the end. In rc3, on Linux
-and macOS, the `bin` folder also holds the installer's own `python`, `pip` and `conda`. These
-must not hide your own.
+To type `tether` by name in any terminal, put that one directory on your `PATH`, as
+[Install Tether, step 4](install.md#optional-put-the-launcher-folder-on-your-path) tells you.
 
 Without either, write the full launcher path from the table in place of `tether` in each
 command below. Nothing else changes. To check the install, run this command:
@@ -246,25 +242,19 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 
 ### Get `--donor-side` right, and read the donor-side check
 
-> **Give the `--donor-side` value of the half that carries donor emission.** This is the one
-> flag that can invert your results with no message. `left` and `right` name the horizontal
-> halves of the dual-channel frame. A wrong value swaps the two halves. Every FRET efficiency in
-> the project is then inverted, and it raises no error, because both values are legal.
+`left` and `right` name the horizontal halves of the dual-channel frame. Give the half that
+carries donor emission.
+[Does Tether fit my data?](compatibility.md#getting-donor-side-backwards-raises-no-error-and-relabeling-afterwards-will-not-fix-it)
+explains what a wrong value does, how the donor-side check works and how to check the traces
+yourself.
 
 A value that is neither, such as `--donor-side sideways`, is a usage error. argparse prints the
 usage line and `invalid choice: 'sideways' (choose from left, right)`. It then exits with code 2
-before it opens a file. A valid but wrong value is not an error, so the extraction cannot refuse
-it.
+before it opens a file.
 
 **The donor-side check.** After each extraction, Tether reads the donor side back from the
-traces ([ADR-0070](adr/0070-advisory-check-for-swapped-donor-and-acceptor-halves.md)). When the
-acceptor bleaches first, the acceptor drops to background and the donor *rises*. When the donor
-bleaches first, both drop. A bleach event is a molecule whose dyes bleach one after the other.
-It has a clear drop in one channel and a clear rise in the other at the first bleach.
-
-The check counts at least 15 bleach events. If the channel labeled donor shows the acceptor's
-drop in at least 80 % of them, the command writes a warning on standard error. The warning gives
-the evidence and the remedy:
+traces. When they point to swapped halves, the command writes a warning on standard error. The
+warning gives the evidence and the remedy:
 
 ```text
 Extracted 27 molecule(s) -> wrong.tether
@@ -292,20 +282,8 @@ Otherwise the command prints one `donor side:` line on standard output, for exam
 thresholds as `donor_side_check` in `/settings/extraction`. `tether batch` lists the flagged
 movies in its summary.
 
-**The check cannot always decide.** With fewer than 15 bleach events, it prints
-`not enough bleach events to check the donor side`. Expect that with low FRET (below about
-E = 0.2), with no acceptor, with short movies and with most movies of fewer than about 35
-molecules. A verdict of "not a clear majority either way" means that the votes split. In both
-cases, and whenever the result is important, look at the traces yourself.
-
-**Check the traces yourself (the fallback).** Find a molecule whose acceptor photobleaches in the
-middle of the trace:
-
-1. Find the frame where the acceptor bleaches. After it, the donor no longer transfers energy,
-   so the *donor* trace steps **up** at that frame.
-2. If the trace that you labeled "donor" steps *down* while the other steps up, your halves are
-   swapped. Extract the movie again with the other value, and with `--donor-recipe` and
-   `--acceptor-recipe` exchanged if you gave either.
+When the check cannot decide, the `donor side:` line holds
+`not enough bleach events to check the donor side` or `not a clear majority either way`.
 
 **Audit the value afterward.** Tether writes each `ExtractOptions` field, unchanged, into
 `/settings/extraction` in the project file. For a **natively registered** project, the
@@ -784,9 +762,10 @@ run the same command again, it does only the stages that are not complete.
 ```text
 tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
              [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
-             [--tmap PATH] [--tdat PATH] [--frame-steps STEPS]
+             [--tmap PATH] [--map PATH] [--tdat PATH] [--frame-steps STEPS]
              [--map-frame-steps STEPS] [--donor-recipe RECIPE]
-             [--acceptor-recipe RECIPE] [--profile PATH] [--policy {warn,fail}]
+             [--acceptor-recipe RECIPE] [--condition NAME] [--frame-time SECONDS]
+             [--profile PATH] [--policy {warn,fail}]
              [--colocalization {partner-in-both,donor-anchored}]
              [--channel-layout {side-by-side,top-bottom,rectangles}]
              [--layout-donor {left,right,top,bottom}] [--donor-rect Y1,X1,Y2,X2]
@@ -805,12 +784,15 @@ tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
 | `--dry-run` | off | Print each movie, its output project and what the run would do with it, then exit `0` (note 1). |
 | `-d OUT_DIR`, `--out-dir OUT_DIR` | *(this or `--into`)* | The directory for the per-movie `.tether` projects. Tether creates it if it is absent. |
 | `--into PROJECT.tether` | *(this or `--out-dir`)* | Append every movie to this one project. The first movie creates the project if it is absent (note 2). |
-| `--tmap PATH` | none | A shared imported Deep-LASI `.tmap`, applied to every movie. |
+| `--tmap PATH` | none | A shared imported Deep-LASI `.tmap`, applied to every movie. You cannot give it with `--map`. |
+| `--map PATH` | none | A shared Tether `.npz` [map file](#reuse-a-map-file), applied to every movie in place of a native fit. You cannot give it with `--tmap` or a layout (note 10). |
 | `--tdat PATH` | none | A shared Deep-LASI `.tdat` detection configuration, applied to every movie. It sets only the detection mode and the detection threshold (note 3). |
 | `--frame-steps STEPS` | the map's default | One value of [frame steps](#frame-steps-turn-the-frame-before-the-split) for every movie. It replaces the default of the map, and `none` is no steps. |
 | `--map-frame-steps STEPS` | none | With `--tmap`: the default frame steps of the `.tmap`. |
-| `--donor-recipe RECIPE` | none | One donor channel [recipe](#channel-recipes-turn-one-channel-after-the-split) for every movie. Beside `--tmap` it may only turn and flip the channel. |
+| `--donor-recipe RECIPE` | none | One donor channel [recipe](#channel-recipes-turn-one-channel-after-the-split) for every movie. Beside `--tmap` or `--map` it may only turn and flip the channel. |
 | `--acceptor-recipe RECIPE` | none | One acceptor channel recipe for every movie. |
+| `--condition NAME` | the file name's | The name of the condition of every movie that the run extracts (note 11). |
+| `--frame-time SECONDS` | none | The seconds per frame of each movie whose file records none. A movie whose file records one keeps it (note 11). |
 | `--profile PATH` | none | Extract every movie with the options of an [extraction profile](#extraction-profiles). You cannot give it with `--colocalization` or a layout option (note 4). |
 | `--policy {warn,fail}` | `warn` | The over-gate registration policy. `warn` keeps an over-gate movie with a flag, and `fail` records its extract stage as failed (note 5). |
 | `--colocalization {partner-in-both,donor-anchored}` | `partner-in-both` | The colocalization rule of the extraction of each movie. See [`tether extract`](#choose-the-colocalization-rule). |
@@ -855,6 +837,12 @@ tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
 9. The run goes on with the other movies. Tether refuses a name that is not a reader before the
    run, with exit code `2`. See
    [Movie pairs and the reader in a batch](#movie-pairs-and-the-reader-in-a-batch).
+10. Each movie gets the same registration as from `tether extract --map`. The map file splits the
+    frame at its own crops. A movie that the map file does not fit fails its extract stage, and
+    the run goes on. `tether batch` has no `--optics`, so it does not compare the optics text of
+    the map file with the movies.
+11. Both values mean the same as for `tether extract`. They go to each movie that the run
+    extracts. A movie that the run skips keeps the condition and the frame time that it has.
 
 **When no sidecar is found at startup, the run *defers* idealization.** Extraction and correction
 still happen for every movie. With `--no-defer`, the idealize stage of each movie fails on its
@@ -1056,8 +1044,8 @@ tether batch data --recursive --into experiment.tether
   given again with its two files exchanged is another movie, so Tether appends it beside the
   swapped one. To get a project without the swapped pair, run into a new project
   ([the donor-side check](#the-donor-side-check-in-the-batch-summary)).
-- **Correct and idealize run once, over the whole project,** after the last append. The dataset
-  α and γ then come from the molecules of every movie.
+- **Correct and idealize run once, over the whole project,** after the last append. The α
+  and γ of a condition then come from its molecules in every movie.
     - A run that appends a movie runs both again, over every movie in the project. Tether then
       fits the idealization model again, in place of the stored one.
     - A run that appends nothing skips them. There are two exceptions. One is an earlier `--into`
@@ -1119,7 +1107,9 @@ The settings also say how Tether would extract each movie:
 
 - `channel-layout` gives the split. Without a layout, `donor-side` follows it. A half layout
   adds its `donor` half, and a `rectangles` layout adds `donor-rect` and `acceptor-rect`. With
-  `--tmap`, the split reads `from .tmap`, because the `.tmap` holds its own crops.
+  `--tmap`, the split reads `from .tmap`, because the `.tmap` holds its own crops. With `--map`,
+  it reads `from map file`.
+- `map`, `condition` and `frame-time` are there only when you gave them.
 - `detection-mode` and `detection-threshold` follow. The threshold reads `mode default` when the
   profile leaves it `null`. Both read `from .tdat` when `--tdat` supplies them.
 
@@ -1144,8 +1134,9 @@ to skip or resume a checkpoint that the run refuses. The same movie moved to ano
 keeps its plan.
 
 The dry run reports a refusal to start as the run would, with exit code `2`. A movie argument
-that gives no movie is one refusal. A profile `channel_layout` beside `--tmap` is another,
-because the `.tmap` splits each frame at its own crops. The dry run only looks for the sidecar
+that gives no movie is one refusal. `--tmap` beside `--map` is another. A profile
+`channel_layout` beside either of them is a third, because each of them splits the frame at its
+own crops. The dry run only looks for the sidecar
 interpreter. The real run also starts it once before the first movie.
 
 ### Progress while the batch runs
@@ -1745,14 +1736,41 @@ the first unfinished step again. It then runs every later step again, because th
 depend on its results. When no step is complete, as for a changed recipe, `--resume` starts from
 the first step.
 
+**A step that finds a problem.** Some commands finish with a result that has a problem. Alone,
+such a command says so on stderr and ends with its own exit code. As a step it ends as `failed`,
+and the recipe stops there. After the line of the step, `tether run` prints the same lines on
+stderr. These steps do this:
+
+- `correct run`, when Tether withheld a factor of at least one molecule. The project keeps the
+  corrections of the other molecules.
+- `map check`, when the map cannot register the movie.
+- `open-composition`, when a series cannot be drawn.
+- `open-composition`, when the plot cannot be drawn in corrected E or with rates in s⁻¹, as it was
+  saved.
+
+```text
+step 1/3 correct run: failed: corrections unavailable for cond-b: 2 molecule(s) stay at apparent E
+tether correct run: corrections unavailable for cond-b: a factor was withheld, so those molecules stay at apparent E. Load a donor-only sample, or enter a manual α and γ with their source: tether correct override PROJECT CONDITION --gamma G --alpha A --source TEXT
+```
+
+Correct the cause, and then use `--resume`. It starts again at that step. You can also keep the
+whole project at apparent E on purpose. Set the field `apparent_e_only` of the `correct run` step to
+`true`. Then run the changed recipe from its start.
+
 **A correction step that a person repaired.** A `correct run` step that failed can then never run
 again, because the pass refuses a project with manual or approved factors. So `--resume` counts
-the step as completed, and does not run the pass again, when both of these are true:
+the step as completed, and does not run the pass again, when all of these are true:
 
+- no molecule is at apparent E because of a withheld factor, in any condition,
 - the project records no correction failure,
-- a person stored a manual α and γ ([`tether correct override`](#tether-correct-override)) or an
-  approval of the factors ([`tether correct approve`](#tether-correct-approve)) after that failed
-  attempt.
+- after that failed attempt, a person stored a manual α and γ
+  ([`tether correct override`](#tether-correct-override)), approved the factors
+  ([`tether correct approve`](#tether-correct-approve)) or applied the approved version
+  ([`tether correct apply`](#tether-correct-apply)).
+
+So a manual α and γ for one condition does not let the recipe go on while another condition has a
+withheld factor. An approval alone does not correct the molecules that a withheld factor left at
+apparent E. Apply the version first.
 
 In each other case the step runs again. A run without `--resume` always runs the step. The output,
 and the plan of `--dry-run`, name the record, its person and its time:
@@ -1788,6 +1806,8 @@ warning: a.tif: registration RMS 0.812 px exceeds the 0.5 px gate (3 control poi
 These steps have such warnings:
 
 - `extract` and `import`: the registration is over its gate, or the halves look swapped.
+- `batch`: a stage kept a movie with a flag, for example because its registration is over the gate.
+  `tether batch` alone names the stage in its progress on stderr.
 - `batch`: the halves of a movie look swapped. `tether batch` alone says it in its report on
   stdout.
 - `deeplasi-import`: the warnings of each acquisition. The command alone says them in its report on
@@ -2055,7 +2075,7 @@ These rules apply to all the forms:
 - **A form that changes the project takes its writer lock.** If another writer holds the
   lock, the form stops with exit code `1` before it writes. A Tether window that has the
   project open is such a writer. So close the project in the application first.
-  `tether correct report` writes only its report files, so it takes no lock.
+  `tether correct report` does not change the project, so it does not take the writer lock.
 - **A refused action writes nothing.** Each form checks the rule of its control before it
   writes. If the rule refuses, the form exits `2` and prints the reason. It is the reason that
   the control shows when you hold the pointer over it.
@@ -2075,8 +2095,8 @@ These rules apply to all the forms:
   `exp-reports` for `exp.tether`. Each file name holds the page and the UTC time.
 - **A recipe can run two of the forms.** A step of a [recipe](#tether-run) can name
   `correct run` or `correct report`. The other five forms record a decision of a person, so a
-  recipe step cannot name them. A `correct run` step that corrects no molecule fails, for the
-  reason that `tether correct run` exits `5`. After an override or an approval,
+  recipe step cannot name them. A `correct run` step fails when `tether correct run` exits `3` or
+  `5`. When a person has corrected every condition with a withheld factor,
   [`tether run --resume`](#tether-run) goes on with the next step.
 
 **Exit codes:** `tether correct run` has codes `3` and `5` of its own. Its codes are in
@@ -2227,13 +2247,20 @@ checksum of each evidence file, not its folder. So Tether refuses for each file 
 name and its checksum, in any folder. A hard link needs only the checksum, because it can have
 another name. A file that has the name but other content is not evidence.
 
+`tether correct bleedthrough` or `tether correct approve` can record a file while this command
+runs. So Tether does not replace a file at that time: it waits for some seconds, and then it
+stops with exit code `1`. Try again, or give a new name. For this, the three commands use a hidden
+`.<file>.evidence.guard` file beside the project. Leave it there, as Tether uses it again. If you
+cannot write in the folder of the project, this command makes new files and replaces none.
+
 If you give `--report` a symbolic link, the approval stores the name of the file that the link
 leads to. Tether refuses a given report with an image that is a symbolic link.
 
 **Exit codes:**
 
 - `0`: Tether wrote both files.
-- `1`: a file could not be written.
+- `1`: a file could not be written, or Tether did not replace a file that another command can be
+  recording at the same time.
 - `2`: Tether refused before any write, for example because `-o` does not end in `.json`.
   Tether also refuses a JSON or PNG file that is the project itself or the evidence of a stored
   approval, by its path or by a link. An incomplete factor, or one that cannot be confirmed, is
@@ -2620,7 +2647,9 @@ tether plot [-h] -o FILE [--format {pdf,svg,png}] [--data-csv] [--set SET] [--se
    Tether refuses the composition.
 2. **An analysis set.** The series of every molecule becomes the whole version. Another series
    becomes the series of the version that has the name of its selection, such as a condition. When
-   there is none, it becomes the one that has its own name. The project must own the set. The command also stores a
+   there is none, it becomes the one that has its own name. A version that an earlier Tether froze
+   can have two series with that label. Tether then draws neither: freeze the set again. The project
+   must own the set. The command also stores a
    [result snapshot](reference/exports.md#a-figure-with-its-result-snapshot) in the project, so it
    needs the writer lock. Without `--set`, the command writes nothing to the project.
 3. **A set with molecules of several projects.** A figure
@@ -2632,11 +2661,13 @@ The command follows the rules of the Analyze section:
 
 - A model-derived plot leaves out the fits that are stale, unless the series includes them.
 - The frame time comes from the movies. A plot with a time axis is refused when its movies have
-  different frame times.
+  different frame times. So is the transition-probability histogram, because its probabilities are
+  [per frame](how-to/analyze.md#transition-probabilities-are-per-frame).
 - After [`tether finish-curation`](#tether-finish-curation), a series follows its choice for the
   undecided molecules.
 - The rejected molecules are drawn only when the composition was saved with *Leave rejected
-  molecules out of analysis* off.
+  molecules out of analysis* off. Without them, a plot that reads a model is refused when a
+  series has no molecule left. The message names the series.
 
 There are two differences, because no person sees what a script draws:
 
@@ -2672,7 +2703,7 @@ each figure its own name.
   project is locked, or its data are not those of the version.
 - `2`: Tether refused before any write. The file is not a composition, or the project cannot be
   found. Or a file exists and `--force` is not given. Or the output gives no format. Or the
-  analysis set has no such version or series.
+  analysis set has no such version or series, or the version has two series with that label.
 
 ### Example — draw one composition for two projects
 
@@ -3195,7 +3226,7 @@ The stages, in the order of the workflow, and the section of the application tha
 | `traces` | trace generation | Prepare | the project has molecules |
 | `curation` | curation | Curate and correct | no molecule is undecided, or the initial curation was finished |
 | `corrections` | corrections | Curate and correct | the correction state is `ANALYSIS_READY` |
-| `analysis_sets` | analysis sets | Analyze | not available in this version |
+| `analysis_sets` | analysis sets | Analyze | the project has a frozen version of an [analysis set](#tether-set), and no latest version is stale |
 | `fits` | fits | Analyze | the project has a fit and no fit is stale, or it has only candidates of a model scan and one is not stale |
 | `results` | results | Analyze | the project has a result, and at least one result is not stale |
 | `deposit` | deposit | Deposit | the project has a published record on `zenodo.org` |
@@ -3221,6 +3252,12 @@ With at least one candidate that is not stale, the stage stays `ready`. Its deta
 number of stale ones, for example `3 scan candidates, 1 stale`. Tether finds a stale candidate by
 the same rule that refuses it as the active fit. For this it reads the traces of the molecules of
 the candidates, also those in a linked project.
+
+The analysis sets stage is `in progress` while the project has a set and no frozen version. One
+frozen version makes it `ready`, also when another set has none. It is `stale` when the data of a
+latest version changed, also in a linked project. A linked project that Tether cannot read counts
+as changed, because no analysis can then use the version. The list of stale records gives the
+version and the reason.
 
 The results stage counts the [results](#tether-results) of the project. It is `stale` when every
 result is stale. With at least one that is not stale, the stage stays `ready`, and its detail gives
@@ -3267,8 +3304,8 @@ terminal. The error of a job that holds several lines shows on one line.
 Once curation is ready, the corrections come before a stale stage after them, such as a
 stale fit. A fit made before the corrections apply goes stale again when they do.
 
-A stage that is not available is never the next step, and nor are the results and deposit stages.
-The step for a stale fit is
+A stage that is not available is never the next step. The same is true of the analysis sets, the
+results and the deposit, because a project can be complete with none. The step for a stale fit is
 `tether idealize PROJECT --stale-only`. A fit imported from standalone tMAVEN is the exception,
 because that command never refits it. For such a fit, the step is to give its molecules to tMAVEN
 again and import the new fit. For a model scan with only stale candidates, the step is to freeze
@@ -3296,7 +3333,7 @@ out/movie_010.tether
     curation: in progress (120 accepted, 30 rejected, 64 undecided)
     corrections: not started (correction state APPARENT_REVIEW)
   Analyze
-    analysis sets: not available in this version (#935)
+    analysis sets: not started (no set)
     fits: stale (1 model)
     results: not started (no result)
   Deposit
@@ -3564,16 +3601,18 @@ The numbers above are an example, not a reference result.
 ## `tether set`
 
 Make, change, freeze and show an [analysis set](reference/tether-format.md#analysis-sets). A set
-names the molecules of one or more projects that are analyzed together. One subcommand has seven
+names the molecules of one or more projects that are analyzed together. One subcommand has nine
 forms:
 
 | Form | What it does |
 |---|---|
 | [`tether set create`](#tether-set-create) | Makes a set with no member. |
+| [`tether set edit`](#tether-set-edit) | Changes the name or the settings of a set. |
 | [`tether set add`](#tether-set-add) | Adds molecules of a project. |
 | [`tether set remove`](#tether-set-remove) | Removes molecules, or a whole project. |
 | [`tether set group`](#tether-set-group) | Puts conditions in a group that is analyzed as one condition. |
 | [`tether set replicates`](#tether-set-replicates) | Gives the movies their biological replicates from a table file. |
+| [`tether set relink`](#tether-set-relink) | Gives the set the new path of a project that moved. |
 | [`tether set freeze`](#tether-set-freeze) | Freezes the set as its next version. |
 | [`tether set show`](#tether-set-show) | Prints a set, or lists the sets of a project. |
 
@@ -3639,6 +3678,31 @@ tether set create [-h] --mode {apparent,corrected}
 A corrected set can be frozen only when each of its projects is `ANALYSIS_READY`
 ([the correction states](reference/tether-format.md#correction-states)).
 
+## `tether set edit`
+
+```text
+tether set edit [-h] [--name NAME] [--mode {apparent,corrected}]
+                [--filter {not-rejected,accepted}] [--scope {pooled,per-movie}]
+                [--kinetic | --not-kinetic] [--by NAME] [--json]
+                project analysis_set
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `--name NAME` | no change | A new name. No other set of the project has it. |
+| `--mode` | no change | The E that the set is analyzed in: `apparent` or `corrected`. |
+| `--filter` | no change | The members that a freeze takes: each one that is not rejected, or only accepted ones. |
+| `--scope` | no change | Analyze the movies of a condition together, or each movie alone. |
+| `--kinetic` | no change | A time or a rate is read from the set, so its movies need one frame time. |
+| `--not-kinetic` | no change | No time or rate is read from the set, so its movies can have different frame times. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+Give one or more of the settings. A setting that you do not give stays as it is. The frozen
+versions keep the name and the settings that they were frozen with.
+
 ## `tether set add`
 
 ```text
@@ -3673,8 +3737,7 @@ all molecules now and curate them later.
 **Two molecules can have one key.** A set names its members by key, so it cannot take one of the
 two without the other. The command prints a note when another molecule comes with a named one.
 
-**A project that moved.** Remove it with `tether set remove --all` and its earlier path. Then add its
-molecules again from the new path.
+**A project that moved.** Give the set its new path with [`tether set relink`](#tether-set-relink).
 
 ## `tether set remove`
 
@@ -3772,6 +3835,25 @@ project must have members in the set.
   for one movie file that is in two projects.
 - **A line with an error changes nothing.** The message gives the number of the line.
 
+## `tether set relink`
+
+```text
+tether set relink [-h] --from PROJECT [--json] project analysis_set moved
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `moved` | *(required)* | The other project, where it is now. |
+| `--from PROJECT` | *(required)* | The earlier path of that project, as `tether set show` prints it. It can also be a project that only a frozen version still has. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+Tether keeps a checksum of the movies or the molecules of each other project. It refuses a file with a
+different checksum, because that file is another project. Each set and each frozen version of
+`project` then reads the project from the new path. The store keeps the time of the new link, and no
+name.
+
 ## `tether set freeze`
 
 ```text
@@ -3793,6 +3875,21 @@ writes nothing and names that version.
 Tether refuses a set that cannot be analyzed, and it prints each reason. For example, a kinetic set
 needs one frame time for all its movies. `tether set show` gives the reasons before the freeze.
 
+**Each series needs its own label.** A figure takes a series of a version by its label. The label of
+a condition group is its name. The label of a condition in no group is its condition ID, and in a
+set of several projects also the reference of its project. So a freeze is refused when a group has
+the name of a condition that is not in it. To repair the set, take the conditions out of the group
+and put them in a group with another name:
+
+```console
+$ tether set group day1.tether "WT 35 pM" WT --condition mutant --remove
+day1.tether: 'WT 35 pM': the group 'WT' has 0 condition(s)
+  revision 7, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+$ tether set group day1.tether "WT 35 pM" "all mutants" --condition mutant
+day1.tether: 'WT 35 pM': the group 'all mutants' has 1 condition(s)
+  revision 8, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+```
+
 A new version makes the fits and the results of the earlier versions stale.
 
 ## `tether set show`
@@ -3813,6 +3910,10 @@ The command opens the project read-only and takes no lock. For one set, it print
 - the condition groups, and the number of movies of each biological replicate,
 - each reason to refuse a freeze now, or the number of molecules that a freeze takes,
 - each frozen version.
+
+With `--json`, `counts` has one entry for each project, with its correction state. For the project,
+each of its movies and each of its conditions, it gives three numbers of molecules. They are those of
+the project, those of the set, and those that a freeze takes now.
 
 ### Example — a set with one reason to refuse a freeze
 
@@ -4047,18 +4148,23 @@ tether scan report [-h] -o FILE [--set-version N] [--condition NAME] [--json]
 |---|---|---|
 | `project` | *(required)* | The `.tether` project that stores the set. |
 | `analysis_set` | *(required)* | The name or the id of the set. |
-| `-o FILE`, `--output FILE` | *(required)* | The report to write. The name must end in `.json`. |
+| `-o FILE`, `--output FILE` | *(required)* | The report to write. The name must end in `.json`. A PNG image goes beside it. |
 | `--set-version N` | the latest | Refuse unless N is the latest version of the set. |
 | `--condition NAME` | the whole version | The fits of this condition, by its label, its condition ID or its condition group. |
 | `--json` | off | Print one JSON document in place of the text. |
 
 The report holds each candidate that a person can choose from, with its score, its rank, its states
-and its marks. It is the file that `tether scan select` writes, but with no selected fit. The
-command does not write the project.
+and its marks. Each state has its mean E, its standard deviation and its population. The value
+`sd_source` says where the standard deviations come from: the model, or the frames of each state.
+It is the file that `tether scan select` writes, but with no selected fit. The command does not
+write the project.
 
-Tether never replaces a report, because it can be the evidence of an approval. When the file is
-there, the new report gets the next free name, such as `fits-2.json`. When that file already holds
-the same comparison, Tether writes nothing and prints its name.
+Beside the JSON file, Tether writes a PNG image with the same name, such as `fits.png`. It shows the
+data of each candidate with its states, and the score against the number of states for each group.
+
+Tether never replaces a report, because it can be the evidence of an approval. When one of the two
+files is there, the new report gets the next free name, such as `fits-2.json` and `fits-2.png`. When
+the files already hold the same comparison, Tether writes nothing and prints the name.
 
 ## `tether scan select`
 
@@ -4073,7 +4179,7 @@ tether scan select [-h] --report FILE [--set-version N] [--condition NAME]
 | `project` | *(required)* | The `.tether` project that stores the set. |
 | `analysis_set` | *(required)* | The name or the id of the set. |
 | `candidate` | *(required)* | The name of the candidate, as `tether scan list` prints it. |
-| `--report FILE` | *(required)* | The report to write as the evidence. The name must end in `.json`. |
+| `--report FILE` | *(required)* | The report to write as the evidence. The name must end in `.json`. A PNG image goes beside it. |
 | `--set-version N` | the latest | Refuse unless N is the latest version of the set. |
 | `--condition NAME` | the whole version | The fits of this condition, by its label, its condition ID or its condition group. |
 | `--by NAME` | your login name | The name of the person who selects the fit. |
@@ -4082,7 +4188,7 @@ tether scan select [-h] --report FILE [--set-version N] [--condition NAME]
 The candidate becomes the [active fit](reference/tether-format.md#active-fits) of the version, or of
 one condition of it. The selection is the approval step `fit.select`
 ([ADR-0102](adr/0102-a-batch-run-stops-at-an-approval-step-or-applies-a-recipe-policy.md)). So the
-project records the name of the person and the checksum of the report.
+project records the name of the person and the checksums of the report and of its PNG image.
 
 Another selection for the same version and condition replaces the active fit. The earlier candidate
 stays. Each result that was made from it becomes stale. The command holds the lock of the project
@@ -4568,6 +4674,8 @@ These rules apply to all the forms:
   package. `tether package create` refuses a package that is not complete and writes nothing.
 - **Give the map files.** A project records only the name and the checksum of each map file
   that its calibration used. Give each map file with `--map`.
+- **Give the figure files.** A project records only the name, the size and the checksum of each
+  figure file of a result. To put these files in the package, give each one with `--figure`.
 - **A recipe can run each form.** A `package check` or `package verify` step that finds a
   problem fails, for the reason that the form exits `3`.
 
@@ -4580,7 +4688,7 @@ records no checksum, is refused, and nothing is written.
 
 ```text
 tether package create [-h] -o OUTPUT [--map FILE] [--analysis-set SET/vN] [--result N]
-                      [--download] project [project ...]
+                      [--figure FILE] [--download] project [project ...]
 ```
 
 | Argument | Default | Meaning |
@@ -4590,6 +4698,7 @@ tether package create [-h] -o OUTPUT [--map FILE] [--analysis-set SET/vN] [--res
 | `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
 | `--analysis-set SET/vN` | none | Also put version `N` of the analysis set `SET` in the package. `SET` is its name or its id. Give the option once for each version. |
 | `--result N` | none | Also put result snapshot `N` in the package, by its number or its id. Give the option once for each result. |
+| `--figure FILE` | none | A figure file or the provenance file that the export of a result of the package wrote. Give the option once for each file. |
 | `--download` | off | Also read each file that a cloud provider keeps as a placeholder. The read downloads the file. |
 
 The output gives the folder, the number of files, the bytes and the SHA-256 of `manifest.json`.
@@ -4609,7 +4718,7 @@ sources of that project ([#2204](https://github.com/bioedca/tether/issues/2204))
 [analysis set](reference/tether-format.md#analysis-sets), or a result snapshot with its data
 tables and its analysis set. Give the project that stores it. Tether then adds each project that
 takes part in the set, from the path that the first project records. If a project moved, give its
-new path as a `project` too. The figure files are not in the package.
+new path as a `project` too.
 
 Tether refuses a project that does not have each molecule, each movie and each data table of the
 record. A copy of some molecules is such a project. The output has a `note` line when the data
@@ -4617,13 +4726,24 @@ changed after the set was frozen, or when the result is stale. A note does not s
 In a recipe step, the fields are `analysis_sets` and `results`
 ([#1853](https://github.com/bioedca/tether/issues/1853)).
 
+**Figure files.** A project does not hold the figure files of a result, nor the
+`.provenance.json` file of its export. To put them in the package, give each one with `--figure`.
+Tether compares the SHA-256 of the file with the checksums of the results of the package. So you
+can move or rename the file, but not change it. In the package, the file has the name that the
+export gave it, and a link to its result.
+
+Tether refuses a file with another checksum, and the message names the file. A `note` line names
+each file of a result that you did not give, and the package is still written. In a recipe step,
+the field is `figure_files` ([#2432](https://github.com/bioedca/tether/issues/2432)).
+
 **Exit codes:**
 
 - `0`: Tether wrote the package.
 - `1`: the package could not be written. Tether removes the part that it wrote.
 - `2`: bad command-line arguments, a folder that exists, a project that is not readable, or a
   package that is not complete. Also a cloud placeholder without `--download`. Also an analysis
-  set or a result that no given project has. Nothing was written.
+  set or a result that no given project has. Also a file for `--figure` that no result of the
+  package records. Nothing was written.
 
 ### Example — write the package of two projects
 
@@ -4636,8 +4756,8 @@ Wrote the package exp-package: 9 files, 3214800640 bytes
 ### Example — write the package of a result
 
 ```console
-$ tether package create day1.tether --result 3 -o result-package
-Wrote the package result-package: 12 files, 3215210496 bytes
+$ tether package create day1.tether --result 3 --figure fig2.pdf --figure fig2.provenance.json -o result-package
+Wrote the package result-package: 14 files, 3215312896 bytes
   manifest SHA-256: 1c0f5a7e9b3d2468ace013579bdf02468ace13579bdf02468ace013579bdf024
 ```
 
@@ -4649,8 +4769,9 @@ of files with the limits of one Zenodo record, and says what to do above a limit
 not divide one data set over several records. The check writes only its report.
 
 ```text
-tether package check [-h] [--map FILE] [--analysis-set SET/vN] [--result N] [--download]
-                     [--report FILE] [--json] project [project ...]
+tether package check [-h] [--map FILE] [--analysis-set SET/vN] [--result N]
+                     [--figure FILE] [--download] [--report FILE] [--json]
+                     project [project ...]
 ```
 
 | Argument | Default | Meaning |
@@ -4659,6 +4780,7 @@ tether package check [-h] [--map FILE] [--analysis-set SET/vN] [--result N] [--d
 | `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
 | `--analysis-set SET/vN` | none | Also put version `N` of the analysis set `SET` in the package. `SET` is its name or its id. Give the option once for each version. |
 | `--result N` | none | Also put result snapshot `N` in the package, by its number or its id. Give the option once for each result. |
+| `--figure FILE` | none | A figure file or the provenance file that the export of a result of the package wrote. Give the option once for each file. |
 | `--download` | off | Also read each file that a cloud provider keeps as a placeholder. The read downloads the file. |
 | `--report FILE` | none | Write the JSON report to `FILE`. |
 | `--json` | off | Print the JSON report instead of the text lines. |
@@ -4678,9 +4800,13 @@ not read either: without `--download`, the check refuses that path for `--report
 
 **Changed data.** The text has a `note` line when the data changed after an analysis set was
 frozen, or when a result is stale. In the JSON report, the field `notes` lists these notes. The
-list is empty when nothing changed. A note does not stop the package and does not change the exit
-code
+list is empty when nothing changed and each file of each result was given. A note does not stop
+the package and does not change the exit code
 ([#2431](https://github.com/bioedca/tether/issues/2431)).
+
+**Figure files.** The check takes the same `--figure` files as
+[`tether package create`](#tether-package-create). Each file of a result that you did not give is
+in a `note` line too ([#2432](https://github.com/bioedca/tether/issues/2432)).
 
 **The limits are an estimate.** Tether compares the package with the limits that Zenodo
 documented on the date in the output. Zenodo can change them, and your draft can have more
@@ -4692,7 +4818,8 @@ storage. The check does not read the storage of a draft.
   limit also exits `0`, and the output gives the advice.
 - `1`: the report could not be written.
 - `2`: bad command-line arguments, or a map file that is the map of no calibration. Also an
-  analysis set or a result that no given project has. Also a report path that names an existing
+  analysis set or a result that no given project has. Also a file for `--figure` that no result of
+  the package records. Also a report path that names an existing
   file other than an earlier report.
 - `3`: a file is missing, cannot be read or is a placeholder that was not read. Also a source
   that has no recorded checksum or another checksum.
@@ -4702,7 +4829,7 @@ storage. The check does not read the storage of a draft.
 Read a written package again. Tether reads `manifest.json`, then compares the size and the
 SHA-256 of each file with the manifest. It also compares the links of each file with the project
 copies in the package. An analysis set, a result and a data table must be the ones that the copies
-store. It writes nothing.
+store. A figure file must have the checksum that its result records. It writes nothing.
 
 ```text
 tether package verify [-h] [--json] package
@@ -5183,10 +5310,12 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether idealize` | `tether.services.idealize.IdealizeRequest` (version 1) | `tether.services.idealize.IdealizeResult` | fit the molecules of a .tether project, or refit its stale models |
 | `tether idealize --each-condition` | `tether.services.condition_fits.ConditionFitsRequest` (version 1) | `tether.services.condition_fits.ConditionFitsResult` | fit each condition of a .tether project separately, as a model of its own |
 | `tether set create` | `tether.services.analysis_sets.SetCreateRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | make an analysis set with no member in a .tether project |
+| `tether set edit` | `tether.services.analysis_sets.SetEditRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | change the name or the settings of an analysis set |
 | `tether set add` | `tether.services.analysis_sets.SetAddRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | add molecules of one or more .tether projects to an analysis set |
 | `tether set remove` | `tether.services.analysis_sets.SetRemoveRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | remove molecules or a project from an analysis set |
 | `tether set group` | `tether.services.analysis_sets.SetGroupRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | put conditions of an analysis set in a group that is analyzed as one |
 | `tether set replicates` | `tether.services.analysis_sets.SetReplicatesRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | give the movies of an analysis set their biological replicates from a CSV file |
+| `tether set relink` | `tether.services.analysis_sets.SetRelinkRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | give an analysis set the new path of a project that moved |
 | `tether set freeze` | `tether.services.analysis_sets.SetFreezeRequest` (version 1) | `tether.services.analysis_sets.SetFreezeResult` | freeze an analysis set as its next version |
 | `tether set show` | `tether.services.analysis_sets.SetShowRequest` (version 1) | `tether.services.analysis_sets.SetShowResult` | print an analysis set, its counts and its versions, or list the sets |
 | `tether scan run` | `tether.services.scan.ScanRequest` (version 1) | `tether.services.scan.ScanResult` | fit an analysis set with each of several model families and state counts |
@@ -5292,7 +5421,9 @@ list of these requests.
     - invalid sidecar-supervision values or extraction options,
     - a `--profile` that could not be used,
     - `--tdat` beside a detection choice,
-    - `--tmap` beside a profile `channel_layout`,
+    - `--tmap` beside `--map`,
+    - `--tmap` or `--map` beside a layout option or a profile `channel_layout`,
+    - a `--condition` or a `--frame-time` that Tether cannot record,
     - a movie argument that gives no movie,
     - two input movies that no folder name tells apart.
 5. `tether export` refuses to start for these reasons:
@@ -5313,6 +5444,9 @@ The forms of `tether package` and `tether deposit` have a code `3` of their own.
 problem that the form found, such as a missing source or a draft that is not whole. Their codes
 are in [their sections](#tether-package).
 
+`tether` with no subcommand prints its help and exits `0`. An unknown subcommand or top-level flag
+exits `2`.
+
 **Exit code `2` means that no movie was processed.** Either argparse refused the command line
 before any subcommand handler ran, or `tether batch` or `tether export` refused to start. On both
 paths, Tether reads nothing and writes no project or export. So it is safe to fix the arguments
@@ -5321,7 +5455,8 @@ and run the command again.
 **Exit code `1` means that the command *ran*.**
 
 - From `tether extract`, it is a clean one-line error on stderr, never a traceback. An unhandled
-  traceback from any subcommand is a bug. Report it.
+  traceback from any subcommand is a bug. Report it. An option value that Tether itself refuses,
+  such as an even `--window`, is also this error.
 - From `tether export`, it is one such line for each failed project. Tether still exports the
   other projects.
 - From `tether batch`, it means that the run finished and at least one movie has a failed stage.

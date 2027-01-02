@@ -137,7 +137,7 @@ def test_a_new_project(tmp_path: Path, capsys) -> None:
         "traces": "not_started",
         "curation": "not_started",
         "corrections": "not_started",
-        "analysis_sets": "not_available",
+        "analysis_sets": "not_started",
         "fits": "not_started",
         "results": "not_started",
         "deposit": "not_started",
@@ -682,18 +682,28 @@ def test_a_finished_correction_review_leaves_no_correction_step(tmp_path: Path) 
 # --- stages a later issue adds ------------------------------------------------------------
 
 
+def test_each_stage_is_in_this_version(tmp_path: Path, capsys) -> None:
+    path = _store(tmp_path)
+    stages = rd.read_project_readiness(path).stages
+    assert [s.key for s in stages if s.state is rd.StageState.NOT_AVAILABLE] == []
+    assert main(["status", str(path)]) == 0
+    assert "    deposit: not started (no deposit)\n" in capsys.readouterr().out
+
+
 def test_a_stage_that_has_not_landed_reads_not_available_in_this_version(
-    tmp_path: Path, capsys
+    tmp_path: Path, capsys, monkeypatch
 ) -> None:
+    # Every stage is in this version, so one is set back to the issue that added it.
+    key, name, section, _issue = rd.STAGES[-1]
+    monkeypatch.setattr(rd, "STAGES", (*rd.STAGES[:-1], (key, name, section, 956)))
     path = _store(tmp_path)
     r = rd.read_project_readiness(path)
     later = {s.key: s.issue for s in r.stages if s.state is rd.StageState.NOT_AVAILABLE}
-    assert later == {"analysis_sets": 935}
+    assert later == {"deposit": 956}
     assert rd.StageState.NOT_AVAILABLE.text == "not available in this version"
     assert main(["status", str(path)]) == 0
     out = capsys.readouterr().out
-    assert "    analysis sets: not available in this version (#935)\n" in out
-    assert "    deposit: not started (no deposit)\n" in out
+    assert "    deposit: not available in this version (#956)\n" in out
     # The next step never points at a stage that is not available.
     assert r.next_step.stage not in later
 

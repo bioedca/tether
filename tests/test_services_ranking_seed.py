@@ -747,6 +747,7 @@ def test_a_seed_that_a_save_could_not_settle_is_settled_by_the_next_save(
         read_seed_source,
         seed_advisory,
         seed_model_lock,
+        waiting_seeds,
         write_seed_held,
     )
 
@@ -766,9 +767,9 @@ def test_a_seed_that_a_save_could_not_settle_is_settled_by_the_next_save(
         raise OSError("disk full")
 
     with monkeypatch.context() as patch:  # no fit trains on the labels and leaves the seed out
-        patch.setattr(module, "pending_seeds", broken)
+        patch.setattr(module, "condition_seeds", broken)
         refused = ranking.read_retrain(session, held, video_id=None)
-    assert refused.reason == "the waiting seed of the condition cannot be read"
+    assert refused.reason == "the seed record of the condition cannot be read"
     assert refused.detail == "disk full"
 
     with monkeypatch.context() as patch, caplog.at_level("WARNING", "tether.services.ranking"):
@@ -777,7 +778,7 @@ def test_a_seed_that_a_save_could_not_settle_is_settled_by_the_next_save(
     assert "still waits: disk full" in caplog.text
     assert session.model.seed == record
     assert module.pending_seeds(path) == {cond_b: record}
-    assert pending_seed_text(record, session.model) == ""  # the model has it
+    assert pending_seed_text(waiting_seeds(path)[cond_b], session.model) == ""  # the model has it
 
     again = ranking.read_retrain(session, held, video_id=None)
     assert again.seed is None
@@ -786,6 +787,124 @@ def test_a_seed_that_a_save_could_not_settle_is_settled_by_the_next_save(
     assert module.pending_seeds(path) == {}
     session.close()
     held.release_lock()
+
+
+def test_the_first_model_of_a_corrected_condition_records_the_seed_again(tmp_path) -> None:
+    """A model of the old condition has the record already, and its file does not change (#2464)."""
+    import h5py
+
+    from tether.io.filename import ConditionKey
+    from tether.project.conditions import rekey_condition
+    from tether.project.core import Project
+    from tether.project.pending_seeds import settle_seed
+    from tether.services import ranking
+    from tether.services.ranking_seed import read_seed_source, seed_advisory, write_seed_held
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    held = _held(project)
+    source = read_seed_source(model_path)
+    advisory = seed_advisory(source.model, path, cond_b)
+    record = write_seed_held(held, source, cond_b, advisory, override=False).record
+    old = ranking.ModelSession.open(cond_b, ranking.default_model_path(path, cond_b))
+    ranking.save_retrain(
+        old, ranking.fit_retrain(ranking.read_retrain(old, held, video_id=None)), held
+    )
+    old.close()
+    before = old.path.read_bytes()
+    held.release_lock()
+    corrected = ConditionKey(construct_variant="corrected")
+    new = corrected.condition_id()
+    rekey_condition(path, cond_b, corrected)
+
+    held = _held(project)
+    session = ranking.ModelSession.open(new, ranking.default_model_path(path, new))
+    read = ranking.read_retrain(session, held, video_id=None)
+    assert read.parent is None and read.seed == record
+    ranking.save_retrain(session, ranking.fit_retrain(read), held)
+    assert session.model.seed == record
+    assert old.path.read_bytes() == before
+    assert settle_seed(path, new, record) is False  # the row stays recorded
+
+    def seed_of_a_first_fit():
+        fresh = ranking.ModelSession.open(new, tmp_path / "fresh.tethermodel")
+        try:
+            found = ranking.read_retrain(fresh, held, video_id=None)
+        finally:
+            fresh.close()
+        assert found.training is not None, found.reason
+        return found.seed
+
+    assert seed_of_a_first_fit() == record
+    # A seed from before the project kept a row has none to give, and the fit still runs.
+    with h5py.File(path, "r+") as f:
+        rows = f["settings/pending_seeds"][()]
+        del f["settings/pending_seeds"]
+    assert seed_of_a_first_fit() is None
+    with h5py.File(path, "r+") as f:
+        f["settings"].create_dataset("pending_seeds", data=rows, maxshape=(None,))
+    assert seed_of_a_first_fit() == record
+    # With a decision on each molecule, no label of the seed trains.
+    for i, key in enumerate(_keys_of(path, new)):
+        (Project.accept if i % 2 else Project.reject)(held, key)
+    assert seed_of_a_first_fit() is None
+    session.close()
+    held.release_lock()
+
+
+def test_a_retrain_records_a_seed_of_another_project_that_it_trains_on(tmp_path) -> None:
+    """The model trains on two projects, and the seeded condition of one joined its condition."""
+    import h5py
+
+    from tether.ml.persistence import save_model
+    from tether.project.condition_model import condition_training_set, fit_condition_training
+    from tether.project.conditions import read_condition_keys, rekey_condition, sync_conditions
+    from tether.project.labels import LABEL_SOURCE_CROSS_CONDITION, append_provisional_labels
+    from tether.project.pending_seeds import add_pending_seed, settle_seed
+    from tether.services import ranking
+
+    opened, cond_a, cond_b, _ = _store(tmp_path)
+    other, *_ = _store(tmp_path, name="other.tether")
+
+    def seed(project, condition: str, keys: list[str], hour: int):
+        stamp = f"2026-12-28T0{hour}:00:00+00:00"
+        record = _record(project=str(Path(project.path).absolute()), timestamp=stamp)
+        add_pending_seed(project.path, condition, record)
+        append_provisional_labels(
+            project.path,
+            dict.fromkeys(keys, 1),
+            source=LABEL_SOURCE_CROSS_CONDITION,
+            weight=0.3,
+            timestamp=stamp,
+        )
+        return record
+
+    theirs = seed(other, cond_b, _keys_of(other.path, cond_b), 1)
+    assert settle_seed(other.path, cond_b, theirs)
+    sync_conditions(other.path)
+    rekey_condition(other.path, cond_b, read_condition_keys(other.path)[cond_a], confirm=True)
+    model = tmp_path / "shared.tethermodel"
+    training = condition_training_set([other.path, opened.path], cond_a)
+    save_model(fit_condition_training(None, training), model)
+
+    held = _held(opened)
+    session, problem = ranking.load_chosen_model(None, cond_a, model, None, writable=True)
+    assert problem is None
+    try:
+        assert ranking.read_retrain(session, held, video_id=None).seed == theirs
+        # A seed of the open project comes first, until a model has it and the other one waits.
+        ours = seed(opened, cond_a, _keys_of(opened.path, cond_a)[40:], 2)
+        assert ranking.read_retrain(session, held, video_id=None).seed == ours
+        assert settle_seed(opened.path, cond_a, ours)
+        assert ranking.read_retrain(session, held, video_id=None).seed == ours
+        with h5py.File(other.path, "r+") as f:
+            rows = f["settings/pending_seeds"][()]
+            rows["state"] = "waiting"
+            f["settings/pending_seeds"][...] = rows
+        assert ranking.read_retrain(session, held, video_id=None).seed == theirs
+    finally:
+        session.close()
+        held.release_lock()
 
 
 def test_the_models_lock_is_held_from_the_seed_labels_to_the_fit(tmp_path) -> None:
@@ -988,6 +1107,7 @@ def test_the_seed_lines_give_a_local_time() -> None:
     import dataclasses
     import datetime as dt
 
+    from tether.project.pending_seeds import ConditionSeed
     from tether.services.ranking_seed import SeedWeight, pending_seed_text, seed_summary
 
     base, _, _ = _toy_fit()
@@ -1003,12 +1123,17 @@ def test_the_seed_lines_give_a_local_time() -> None:
         model = dataclasses.replace(base, seed=record)
         seeded = seed_summary(model, SeedWeight(n_seed=59, n_human=1, weight=0.15))
         assert f"Seeded from condition cond-a (a.tethermodel, by curator at {shown}; " in seeded
-        first = pending_seed_text(record, None)
+        waits, settled = ((ConditionSeed(record, waiting),) for waiting in (True, False))
+        first = pending_seed_text(waits, None)
         assert f"(a.tethermodel, by curator at {shown}) is not in a model yet" in first
-        later = pending_seed_text(record, another)
+        again = pending_seed_text(settled, None)
+        assert f"(a.tethermodel, by curator at {shown}) gave this condition" in again
+        later = pending_seed_text(settled, another)
         assert f"(a.tethermodel, by curator at {shown}) is not in this model" in later
         assert model.seed == record and record.timestamp == stored
-        assert pending_seed_text(record, model) == ""  # compared as stored, not as shown
+        assert (
+            pending_seed_text(waits, model) == pending_seed_text(settled, model) == ""
+        )  # compared as stored, not as shown
 
 
 def test_the_list_counts_of_a_condition() -> None:

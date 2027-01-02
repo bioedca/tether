@@ -69,6 +69,7 @@ __all__ = [
     "correct_contributor_request",
     "correct_override_request",
     "correct_report_request",
+    "correct_run_problems",
     "correct_run_request",
     "pass_exit_code",
     "run_correct_apply",
@@ -195,6 +196,27 @@ def pass_exit_code(result: CorrectPassResult) -> int:
     return EXIT_WITHHELD if summary.n_apparent else 0
 
 
+def _withheld_lines(command: str, result: CorrectPassResult) -> list[str]:
+    """Return the line that names the conditions with a withheld factor, or no line."""
+    # An override exits 0, and its counts hold the molecules of other conditions too, also those
+    # kept at apparent E by choice. So it names a withheld factor only for a recorded failure.
+    if not (pass_exit_code(result) if command == CORRECT_RUN else result.failure is not None):
+        return []
+    failed = result.failure.conditions if result.failure is not None else ()
+    what = ", ".join(_label(c) for c in failed) or "some molecules"
+    return [
+        f"tether {command}: corrections unavailable for {what}: a factor was withheld, "
+        "so those molecules stay at apparent E. Load a donor-only sample, or enter a "
+        "manual α and γ with their source: tether correct override PROJECT CONDITION "
+        "--gamma G --alpha A --source TEXT"
+    ]
+
+
+def correct_run_problems(_request: CorrectRunRequest, result: CorrectPassResult) -> list[str]:
+    """Return the line of a ``correct run`` that withheld a factor, here and in a recipe (#2654)."""
+    return _withheld_lines(CORRECT_RUN, result)
+
+
 def _print_pass(command: str, result: CorrectPassResult) -> int:
     s = result.summary
     head = "dry run, nothing written: " if result.dry_run else ""
@@ -208,20 +230,11 @@ def _print_pass(command: str, result: CorrectPassResult) -> int:
             f"  {_label(c.condition_id)}: α {_alpha(c.alpha)}, γ {_number(c.gamma)}: "
             f"{c.n_corrected} corrected, {c.n_manual} manual, {c.n_apparent} at apparent E"
         )
-    code = pass_exit_code(result)
-    # An override exits 0, and its counts hold the molecules of other conditions too, also those
-    # kept at apparent E by choice. So it names a withheld factor only for a recorded failure.
-    if code if command == CORRECT_RUN else result.failure is not None:
-        failed = result.failure.conditions if result.failure is not None else ()
-        what = ", ".join(_label(c) for c in failed) or "some molecules"
-        print(
-            f"tether {command}: corrections unavailable for {what}: a factor was withheld, "
-            "so those molecules stay at apparent E. Load a donor-only sample, or enter a "
-            "manual α and γ with their source: tether correct override PROJECT CONDITION "
-            "--gamma G --alpha A --source TEXT",
-            file=sys.stderr,
-        )
-    return code
+    from tether.cli import _printable_lines  # noqa: PLC0415, PLC2701 - one escaping rule
+
+    for line in _printable_lines(_withheld_lines(command, result)):
+        print(line, file=sys.stderr)
+    return pass_exit_code(result)
 
 
 def run_correct_run(args: argparse.Namespace) -> int:

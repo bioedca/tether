@@ -83,7 +83,7 @@ STAGES: tuple[tuple[str, str, str, int | None], ...] = (
     ("traces", "trace generation", "prepare", None),
     ("curation", "curation", "curate", None),
     ("corrections", "corrections", "curate", None),
-    ("analysis_sets", "analysis sets", "analyze", 935),
+    ("analysis_sets", "analysis sets", "analyze", None),
     ("fits", "fits", "analyze", None),
     ("results", "results", "analyze", None),
     ("deposit", "deposit", "deposit", None),
@@ -530,6 +530,21 @@ def _fits_stage(
     return StageState.STALE, detail, ", then ".join(actions)
 
 
+def _analysis_sets_stage(n_sets: int, n_versions: int, stale: bool) -> tuple[StageState, str, str]:
+    """Return the stage of the analysis sets: an analysis reads a frozen version (#2715)."""
+    if not n_sets:
+        return StageState.NOT_STARTED, "no set", "make an analysis set"
+    detail = _plural(n_sets, "set")
+    if not n_versions:
+        return StageState.IN_PROGRESS, f"{detail}, no frozen version", "freeze the analysis set"
+    action = "freeze the analysis set again, or link a project that moved (listed under stale)"
+    return (
+        StageState.READY,
+        f"{detail}, {_plural(n_versions, 'frozen version')}",
+        action if stale else "",
+    )
+
+
 def _results_stage(
     results: Collection[str], marked: Collection[str]
 ) -> tuple[StageState, str, str]:
@@ -761,10 +776,10 @@ def _next_step(stages: tuple[StageReadiness, ...], jobs: list[JobRecord]) -> Nex
             section_of.get(job.stage or ""),
             f"wait for the running {job.command} job {job.job_id[:8]}",
         )
-    # Never the results or the deposit: a project can be complete with none, and a stale one is
-    # in the list of stale records.
+    # Never the analysis sets, the results or the deposit: a project can be complete with none, and
+    # a stale one is in the list of stale records.
     left_out = {s.key for s in stages if s.state is StageState.NOT_AVAILABLE}
-    left_out |= {"results", "deposit"}
+    left_out |= {"analysis_sets", "results", "deposit"}
     open_stages = [s for s in stages if s.key not in left_out and not s.state.done]
     stale = [s for s in open_stages if s.state is StageState.STALE]
     order = [s.key for s in stages]
@@ -795,6 +810,10 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     )
     from tether.project import dependency_graph as graph  # noqa: PLC0415
     from tether.project import deposits as deposit_records  # noqa: PLC0415
+    from tether.project.analysis_sets import (  # noqa: PLC0415
+        count_analysis_sets,
+        latest_version_changes,
+    )
     from tether.project.generation_reconcile import reconciliation_counts  # noqa: PLC0415
     from tether.project.snapshots import result_instances  # noqa: PLC0415
     from tether.project.summary import read_project_summary  # noqa: PLC0415
@@ -820,6 +839,8 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         recorded = jobs.read_recorded_inputs(store)
         every_mark = jobs.read_stale_marks(store)
         marks = _outstanding(every_mark, recorded)
+        set_counts = count_analysis_sets(store)
+        outdated = latest_version_changes(store)
         results = result_instances(store)
         changed = _compared(store, recorded)
         reconciliation = reconciliation_counts(store)
@@ -855,6 +876,14 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
                 "changed since the generation was made)",
             )
         )
+    # An edit marks the records of its own project only, and a set can have other projects.
+    stale.extend(
+        StaleItem(
+            "analysis_sets", f"{_node_name(graph, _SET_VERSION)} {instance}", "; ".join(changes)
+        )
+        for instance, changes in outdated.items()
+        if (_SET_VERSION, instance) not in marked
+    )
     for model in summary.idealizations:
         if model.stale:
             stale.append(
@@ -890,6 +919,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         stale_stages.discard("fits")
     if results:
         stale_stages.discard("results")
+    computed["analysis_sets"] = _analysis_sets_stage(*set_counts, "analysis_sets" in stale_stages)
     running = {j.stage for j in job_records if j.state == "running"}
     stages: list[StageReadiness] = []
     for key, name, section, issue in STAGES:

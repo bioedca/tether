@@ -190,7 +190,8 @@ procedure.
   It can also hold keywords, grants and related records. Tether adds no name from your
   computer account.
 - **What a package holds.** `tether package create` copies each project, each source movie and
-  each map file byte for byte. It adds `manifest.json` and `README.txt`. The manifest gives the
+  each map file byte for byte. It also copies each figure file that you give. It adds
+  `manifest.json` and `README.txt`. The manifest gives the
   path, the kind, the size, the SHA-256 and the links of each file, the Tether version and the
   time. Tether adds no full path and no user name to the manifest. But each project is a copy,
   so it keeps the curator names and the source movie paths that it records.

@@ -18,6 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from tether.gui import screens
 from tether.services.exports import (
     DEFAULT_CURATOR_ALIAS,
     ExportKind,
@@ -231,8 +232,7 @@ class ExportDialog:
         frame = field.minimumSizeHint().width() - metrics.maxWidth()
         size = self._dialog.sizeHint()
         size.setWidth(size.width() + max(0, text + frame - field.sizeHint().width()))
-        screen = (self._dialog.parentWidget() or self._dialog).screen()
-        self._dialog.resize(size.boundedTo(screen.availableSize()))
+        self._dialog.resize(size.boundedTo(screens.free_size(self._dialog)))
 
     def _sync(self) -> None:
         text = self._destination.text().strip()

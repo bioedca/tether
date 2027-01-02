@@ -14,7 +14,8 @@ file, a folder or a pattern, and each movie's output name follows the rule of
 [`tether.project.batch_inputs.output_stems`][] (#653). A movie pair (``pairs``, #1609) is a
 donor file and an acceptor file of one acquisition, extracted as one movie and named by its
 donor movie; ``adapter`` names the reader that must open every movie, as
-``tether extract --adapter`` does.
+``tether extract --adapter`` does. A map file, a condition and a frame time (#2644) go to every
+movie of the run.
 With ``into``, every movie goes into that one project instead
 ([`tether.project.batch.run_batch_into`][], #1151).
 The core is imported when the command runs, not when this module is imported (ADR-0100).
@@ -128,8 +129,21 @@ class BatchRequest(ExtractionFields, Request):
         With ``tmap``: the ``.tmap``'s default frame steps, or ``None``.
     donor_recipe, acceptor_recipe
         One channel recipe for each channel of every movie (``--donor-recipe``,
-        ``--acceptor-recipe``, #1436), run after the cut; beside ``tmap`` only turns and
-        flips (ADR-0164). ``None`` is no recipe for that channel.
+        ``--acceptor-recipe``, #1436), run after the cut; beside ``tmap`` or ``map_path``
+        only turns and flips (ADR-0164). ``None`` is no recipe for that channel.
+    map_path
+        Path to a Tether ``.npz`` map file applied to every movie in place of a native fit
+        (``--map``, #2644), or ``None``. It and ``tmap`` cannot be combined. Each movie gets
+        the reuse check of the map, with no optics text of its own; a movie that it refuses
+        fails its extract stage.
+    condition
+        The name of the condition of every movie (``--condition``, #2644), as for
+        [`ExtractRequest.condition`][tether.services.extract.ExtractRequest]. ``None`` keeps
+        the condition of each file name.
+    frame_time
+        Seconds per frame for each movie whose file records none (``--frame-time``, #2644),
+        as for [`ExtractRequest.frame_time`][tether.services.extract.ExtractRequest]. A
+        movie whose file records one keeps it. ``None`` gives none.
     """
 
     COMMAND: ClassVar[str] = "batch"
@@ -143,6 +157,7 @@ class BatchRequest(ExtractionFields, Request):
         "tdat",
         "log",
         "sidecar_python",
+        "map_path",
     )
     PROJECT_FIELD: ClassVar[str | None] = "into"
 
@@ -166,6 +181,9 @@ class BatchRequest(ExtractionFields, Request):
     acceptor_recipe: str | None = None
     pairs: tuple[str, ...] = ()
     adapter: str | None = None
+    map_path: str | None = None
+    condition: str | None = None
+    frame_time: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -269,7 +287,12 @@ class _Progress(Protocol):
 def _settings(request: BatchRequest) -> tuple[ExtractOptions, SidecarSupervision | None]:
     """Validate the request's settings; return its extraction options and sidecar supervision."""
     from tether.project.batch import POLICIES
-    from tether.project.extract import ExtractionError
+
+    # The core's own check of the two values, so that a run refuses what each movie would.
+    from tether.project.extract import (  # noqa: PLC2701
+        ExtractionError,
+        _check_condition_and_frame_time,
+    )
 
     if not request.movies and not request.pairs:
         raise RequestRefused("a batch needs at least one movie or movie pair (--pair)")
@@ -285,6 +308,11 @@ def _settings(request: BatchRequest) -> tuple[ExtractOptions, SidecarSupervision
         )
     if request.policy not in POLICIES:
         raise RequestRefused(f"policy must be one of {POLICIES}, got {request.policy!r}")
+    if request.tmap is not None and request.map_path is not None:
+        raise RequestRefused(
+            f"--tmap ({request.tmap}) and --map ({request.map_path}) cannot be combined (each "
+            "one supplies the registration map); pass one or the other"
+        )
     # A .tdat supplies the detection mode and threshold; a choice of either beside it is
     # ambiguous, so it is refused, as tether extract refuses it (#349).
     if request.tdat is not None and request.sets_detection():
@@ -298,16 +326,23 @@ def _settings(request: BatchRequest) -> tuple[ExtractOptions, SidecarSupervision
         frame_steps_from_text(request.map_frame_steps, "map_frame_steps")
         frame_steps_from_text(request.donor_recipe, "donor_recipe")
         frame_steps_from_text(request.acceptor_recipe, "acceptor_recipe")
+        _check_condition_and_frame_time(request.condition, request.frame_time)
     except ExtractionError as exc:
         raise RequestRefused(str(exc)) from exc
     if request.map_frame_steps is not None and request.tmap is None:
         raise RequestRefused("--map-frame-steps is the default frame steps of a --tmap")
-    # A .tmap splits each frame at its own crops, so extraction refuses a layout beside it
-    # for every movie; refusing it here keeps the dry run from promising a run that fails.
+    # A .tmap or a map file splits each frame at its own crops, so extraction refuses a layout
+    # beside it for every movie; refusing it here keeps the dry run from promising a run that
+    # fails.
     if request.tmap is not None and extract_options.channel_layout is not None:
         raise RequestRefused(
             "channel_layout and --tmap both set the channel split (the .tmap splits at its "
             "own crops); leave channel_layout null in the profile or drop --tmap"
+        )
+    if request.map_path is not None and extract_options.channel_layout is not None:
+        raise RequestRefused(
+            "channel_layout and --map both set the channel split (the map file splits at its "
+            "own channel geometry); leave channel_layout null in the profile or drop --map"
         )
     _check_pairs(request, extract_options)
     if request.adapter is not None:
@@ -407,6 +442,9 @@ def _jobs(request: BatchRequest, out_dir: Path, movie_root: Path | None = None) 
                 map_frame_steps=request.map_frame_steps,
                 donor_recipe=request.donor_recipe,
                 acceptor_recipe=request.acceptor_recipe,
+                map_path=request.map_path,
+                condition=request.condition,
+                frame_time=request.frame_time,
             )
             for (movie, acceptor), stem in zip(inputs, stems, strict=True)
         ]
@@ -422,6 +460,9 @@ def _jobs(request: BatchRequest, out_dir: Path, movie_root: Path | None = None) 
             map_frame_steps=request.map_frame_steps,
             donor_recipe=request.donor_recipe,
             acceptor_recipe=request.acceptor_recipe,
+            map_path=request.map_path,
+            condition=request.condition,
+            frame_time=request.frame_time,
         )
         for (movie, acceptor), stem in zip(inputs, stems, strict=True)
     ]
@@ -509,11 +550,25 @@ def _frame_steps_settings(request: BatchRequest) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _extraction_settings(options: ExtractOptions, *, tmap: bool, tdat: bool) -> tuple[str, ...]:
+def _given_settings(request: BatchRequest) -> tuple[str, ...]:
+    """Return the plan's entries for the map file, the condition and the frame time (#2644)."""
+    out = []
+    if request.map_path is not None:
+        out.append(f"map={request.map_path}")
+    if request.condition is not None:
+        out.append(f"condition={request.condition} (every movie)")
+    if request.frame_time is not None:
+        out.append(f"frame-time={request.frame_time}s (each movie whose file records none)")
+    return tuple(out)
+
+
+def _extraction_settings(
+    options: ExtractOptions, *, map_source: str | None, tdat: bool
+) -> tuple[str, ...]:
     """Name the channel split and the detection the run would extract each movie with."""
     layout = options.channel_layout
-    if tmap:  # the .tmap splits at its own crops, so donor_side is not used
-        split: tuple[str, ...] = ("channel-layout=from .tmap",)
+    if map_source is not None:  # the file splits at its own crops, so donor_side is not used
+        split: tuple[str, ...] = (f"channel-layout=from {map_source}",)
     elif layout is None:
         split = ("channel-layout=none", f"donor-side={options.donor_side}")
     elif layout.donor is None:  # a rectangles layout names its channels by rectangle
@@ -603,6 +658,11 @@ def plan(request: BatchRequest) -> BatchPlan:
             project_stages = describe_project_stages(
                 into, idealize=request.idealize, appending=appending
             )
+    map_source = None
+    if request.tmap is not None:
+        map_source = ".tmap"
+    elif request.map_path is not None:
+        map_source = "map file"
     settings = ", ".join(
         (
             f"policy={request.policy}",
@@ -612,9 +672,10 @@ def plan(request: BatchRequest) -> BatchPlan:
             f"tmap={request.tmap or 'none'}",
             f"tdat={request.tdat or 'none'}",
             *((f"adapter={request.adapter}",) if request.adapter is not None else ()),
+            *_given_settings(request),
             *_frame_steps_settings(request),
             *_extraction_settings(
-                extract_options, tmap=request.tmap is not None, tdat=request.tdat is not None
+                extract_options, map_source=map_source, tdat=request.tdat is not None
             ),
         )
     )
@@ -662,12 +723,13 @@ def run(
     Raises [`RequestRefused`][tether.services.base.RequestRefused] before any movie is read
     and before anything is written when the policy, the supervision settings or the
     extraction options are invalid, when a ``tdat`` comes with a ``detection_mode`` or
-    ``detection_threshold``, when a ``channel_layout`` comes with a ``tmap``, when a movie
-    argument gives no movie, or when two movies would write the same project and no parent
-    folder name tells them apart; also when it gives both or neither of ``out_dir`` and
-    ``into``, or ``overwrite`` with ``into``. It also refuses a ``pairs`` that cannot be
-    read as pairs of files (an odd count, a missing file or a folder, one file twice, or a
-    file that is also a movie of ``movies``), ``pairs`` with a ``tmap``, a
+    ``detection_threshold``, when a ``tmap`` comes with a ``map_path``, when a
+    ``channel_layout`` comes with either, when the ``condition`` or the ``frame_time`` cannot be
+    recorded, when a movie argument gives no movie, or when two movies would write the same
+    project and no parent folder name tells them apart; also when it gives both or neither
+    of ``out_dir`` and ``into``, or ``overwrite`` with ``into``. It also refuses a ``pairs``
+    that cannot be read as pairs of files (an odd count, a missing file or a folder, one file
+    twice, or a file that is also a movie of ``movies``), ``pairs`` with a ``tmap``, a
     ``channel_layout`` or a ``donor_side`` but ``left``, and an ``adapter`` that names no
     reader. A movie that another reader opens than ``adapter`` names fails its extract
     stage. Raises

@@ -105,7 +105,13 @@ folder after this step. A changed file stops the upload.
 To deposit a result or an analysis set, name it in the first two commands. The option
 `--result 3` adds result snapshot 3 of the project. Its data tables and its analysis set go with
 it. The option `--analysis-set "WT/v2"` adds version 2 of the analysis set `WT`. Tether also adds
-each other project that takes part in the set. The package does not have the figure files.
+each other project that takes part in the set.
+
+A project does not hold the figure files of a result, so give each one too. Add
+`--figure fig2.pdf` and `--figure fig2.provenance.json` to the first two commands, with the
+names of your own files. Tether finds the result of each file by its checksum, so give the file
+as the export wrote it. It refuses a file that you changed after the export. A `note` line names
+each file of the result that you did not give.
 
 `tether package create` also needs `--download` when a file is only in the cloud. Without it, the
 command names each such file with its bytes, exits with code `2` and writes nothing. With it, the

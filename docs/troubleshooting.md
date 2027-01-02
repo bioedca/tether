@@ -93,8 +93,7 @@ high-FRET construct reads low. In every trace, the donor and the acceptor look s
 > molecules are too few for the donor-side check, so neither run warned.
 
 **What it means.** `--donor-side` named the wrong half of the frame as the donor channel.
-Tether accepts both `left` and `right` without an error, so the swapped run completes and every
-apparent E becomes `1 − E`.
+The swapped run completes, and every apparent E becomes `1 − E`.
 
 **What to do.**
 
@@ -103,9 +102,9 @@ apparent E becomes `1 − E`.
 2. Check the orientation against the instrument when the check cannot decide. `donor_crop` in
    `/movies/table` is a 1-based `[y1, x1, y2, x2]` box. Its half of the frame must be the half
    that the splitter sends through the donor emission filter.
-3. Check the orientation against a trace. Open a molecule that photobleaches. At the
-   acceptor-bleach step, the acceptor channel drops to background and the donor channel *rises*.
-   If the channel labeled *acceptor* rises, the sides are swapped.
+3. Or check the orientation against a trace, as
+   [Does Tether fit my data?](compatibility.md#getting-donor-side-backwards-raises-no-error-and-relabeling-afterwards-will-not-fix-it)
+   tells you. That page also explains why you must extract the movie again.
 4. Find out whether the run used a `.tmap`. With `--tmap`, Tether ignores `--donor-side` and
    splits the frame at the map's own crop geometry. Tether shows no warning when you pass both
    flags.
@@ -121,11 +120,8 @@ apparent E becomes `1 − E`.
    change it, so extract again with a map whose donor and acceptor crops are in the correct
    order.
 
-**Why.** The crops, the registration map, the molecule keys and the tags all come from the
-chosen split, so there is nothing to flip afterward. The molecule count is not a control,
-because a swap changes which spots each colocalization rule counts.
-[Get `--donor-side` right](cli.md#get-donor-side-right-and-read-the-donor-side-check) explains
-the check and the
+**Why.** The molecule count is not a control, because a swap changes which spots each
+colocalization rule counts. This is also true of the
 [donor-anchored rule](glossary.md#donor-anchored-colocalization).
 
 ### The batch finished "ok" but nothing was idealized
@@ -223,7 +219,7 @@ explains. Once approved, manual factors are drawn by **Corrected E** in the trac
 FRET-efficiency histogram and that histogram's plot export. The other plots, the idealization and
 the molecule-table CSV stay on apparent E
 ([Where the corrected efficiency appears](how-to/apply-corrections.md#where-the-corrected-efficiency-appears)).
-A molecule that fails the gates of γ takes the **dataset median** γ without a
+A molecule that fails the gates of γ takes the **median γ of its condition** without a
 message, as [How Tether estimates gamma](reference/parameters.md#how-tether-estimates-gamma)
 says.
 
@@ -553,16 +549,16 @@ window or its applied α or γ changed after the model fit.
 
 **What to do.**
 
-> **Warning.** Expect every molecule of the project to go stale when you estimate α again. The α
-> estimator is project-wide.
+> **Warning.** Expect every corrected molecule of a condition to go stale when a new estimate
+> changes the α of that condition.
 
 1. Pass `include_stale=True` to show the stale molecules.
 2. Pass `include_rejected=True` to show the rejected molecules.
 3. Or idealize the molecules again, so that each model is fresh.
 
-**Why.** `compute_leakage_alpha` fits one dataset median over every molecule that it can analyze,
-with no split by condition. A change of the γ median makes stale only the molecules that took
-the fallback. [Staleness](glossary.md#staleness-stale-fresh-live) explains the rules.
+**Why.** The molecules of one condition share
+[one α](glossary.md#leakage-bleedthrough). A change of the γ median of a condition makes stale only
+its molecules that took the fallback. [Staleness](glossary.md#staleness-stale-fresh-live) explains the rules.
 
 ### An export stops with a message
 
@@ -1020,27 +1016,18 @@ file.
 
 **What to do.**
 
-1. Verify the file against the release's `SHA256SUMS-<platform>.txt`. Use `sha256sum -c` on
-   Linux, `shasum -a 256 -c` on macOS or `Get-FileHash` on Windows.
-2. Verify the file against the **build-provenance attestation**. This is the stronger check,
-   because it binds the file to the workflow, the repository and the tag that built it:
-
-    <!-- markdownlint-disable MD046 -->
-
-        gh attestation verify --repo bioedca/tether Tether-<version>-<platform>.<ext>
-
-    <!-- markdownlint-enable MD046 -->
-
-3. **Windows.** When SmartScreen shows *"Windows protected your PC"*, choose **More info** →
+1. Verify the file with the checksum and the attestation, as
+   [Install Tether, step 2](install.md#2-check-the-download) tells you.
+2. **Windows.** When SmartScreen shows *"Windows protected your PC"*, choose **More info** →
    **Run anyway**.
-4. **macOS.** Double-click the `.pkg`. macOS shows *"Tether-….pkg" Not Opened* and *Apple
+3. **macOS.** Double-click the `.pkg`. macOS shows *"Tether-….pkg" Not Opened* and *Apple
    could not verify "Tether-….pkg" is free of malware that may harm your Mac or compromise your
    privacy.* (macOS 26.6.2, November 2026).
-5. **macOS.** Open **System Settings → Privacy & Security**, and scroll to **Security**.
-6. **macOS.** Click **Open Anyway** within about one hour, and authenticate as an administrator.
+4. **macOS.** Open **System Settings → Privacy & Security**, and scroll to **Security**.
+5. **macOS.** Click **Open Anyway** within about one hour, and authenticate as an administrator.
    The button shows only *after* macOS blocked the file. After that hour, open the file again
    to show the button again.
-7. **Linux.** Run the `.sh` installer after you verify it. No OS trust prompt stops it.
+6. **Linux.** Run the `.sh` installer after you verify it. No OS trust prompt stops it.
 
 **Why.** The OS prompt cannot tell you whether the file is genuine, and the absence of a warning
 is not evidence that the file is signed. The Control-click → **Open** shortcut **no longer
@@ -1081,10 +1068,9 @@ and asked nothing.
    with your macOS version.
 
 **Why.** The command installs into `~/Tether` with no administrator password, and Tether's macOS
-build check runs it on each packaging build (`macos-latest` and `macos-15-intel`). The checksum
-and the attestation show **authenticity**, not safety: provenance "does not assert the software
-is safe", as [ADR-0059](adr/0059-ship-v1-unsigned-with-provenance-as-the-integrity-anchor.md)
-says. So when you remove the quarantine attribute, you decide to trust the software.
+build check runs it on each packaging build (`macos-latest` and `macos-15-intel`). The checks
+of step 1 do not show that the software is safe. So when you remove the quarantine attribute, you
+decide to trust it.
 
 #### If macOS will not open Tether.app
 
@@ -1125,7 +1111,8 @@ the optional `deep/` environment.
 **What to do.**
 
 1. Find the channel that matches your driver with the PyTorch *Start Locally* selector.
-2. Install the wheel of that channel.
+2. Install the wheel of that channel in a new virtual environment. In the environment of
+   `deep/conda-lock.yml`, `pip` keeps the CPU build and installs nothing.
 
 **Why.** The committed `deep/conda-lock.yml` is **CPU-only on purpose**, so that CI stays
 reproducible ([ADR-0047](adr/0047-deep-model-optional-stack-and-dataset.md)). The CUDA wheel
@@ -1176,28 +1163,8 @@ file holds.
 
 ## Exit codes, and where the details go
 
-| Command | `0` | `1` | `2` |
-|---|---|---|---|
-| `tether extract` | success — **including a low-confidence-registration warning** | the run failed; the message is on stderr as `tether extract: <msg>` | argparse rejected the command line |
-| `tether batch` | every requested stage ran for every movie (`not-requested` and `warning` included) | at least one movie had a failed stage | argparse rejected the command line, **or** the run refused to start (a movie argument that gives no movie, two movies no folder name tells apart, a bad supervision argument) |
-| `tether export` | every export was written | at least one export failed; each failure is one `tether export <form>: <msg>` line on stderr | argparse rejected the command line, **or** the export refused to start (two projects mapping to one export, `-o` a file where a folder is needed) |
-| `tether` (no subcommand) | prints help | — | an unknown subcommand or top-level flag |
-
-`tether batch` has a fourth code, `3`: no movie failed, and at least one requested stage was
-`deferred`. `1` takes precedence over `3`. See
-[The batch finished "ok" but nothing was idealized](#the-batch-finished-ok-but-nothing-was-idealized).
-
-Two notes on that table:
-
-- **`2` is argparse, not Tether.** A missing or unknown option never reaches Tether's own
-  validation: `tether extract movie.tif` without the required `-o/--output` prints a usage
-  block and exits `2`, as does any unrecognized flag or unknown subcommand. A *bad value* for
-  a known option is different — that is Tether's own `ExtractOptions.__post_init__` check, one
-  line on stderr and exit `1`.
-- **`blocked` never appears on an exit-`0` run.** A stage is recorded `blocked` only when its
-  upstream stage was not `done`/`skipped`, and the only way upstream lands there is `failed`
-  (or `blocked`, which itself implies a `failed` further up). Any `blocked` therefore travels
-  with a `failed` in the same movie, which flips `MovieResult.ok` and exits `1`.
+[Exit codes](cli.md#exit-codes) in the command-line reference gives the meaning of each exit code of
+each command.
 
 Two things the console deliberately does not print, and where to find them instead:
 

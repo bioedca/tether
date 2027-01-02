@@ -334,6 +334,32 @@ def test_map_check_exits_1_for_other_optics_unless_confirmed(tmp_path, capsys) -
     assert main([*argv, "--confirm-optics"]) == 0
 
 
+def test_a_recipe_stops_at_a_map_that_cannot_register_the_movie(tmp_path, capsys) -> None:
+    # #2654: in the words of the command alone, and --resume starts again at that step.
+    output = _create(tmp_path, "--optics", "60x")
+    movie = _movie(tmp_path / "movie.tif")
+    capsys.readouterr()
+    assert main(["map", "check", str(output), str(movie), "--optics", "100x"]) == 1
+    alone = capsys.readouterr().err
+    path = tmp_path / "recipe.json"
+    check = {"map_path": "beads.npz", "movie": "movie.tif", "optics": "100x"}
+    steps = [
+        {"command": "map check", "version": 1, "fields": check},
+        {"command": "map show", "version": 1, "fields": {"map_path": "beads.npz"}},
+    ]
+    path.write_text(json.dumps({"format": "tether-recipe", "version": 1, "steps": steps}))
+    failed = "step 1/2 map check: failed: the optics differ and are not confirmed\n"
+    for resume in ([], ["--resume"]):
+        assert main(["run", str(path), *resume]) == 1
+        out, err = capsys.readouterr()
+        assert out == failed and err.startswith(alone + "tether run: a step failed;")
+
+    _create(tmp_path, "--optics", "100x", "--overwrite")
+    capsys.readouterr()
+    assert main(["run", str(path), "--resume"]) == 0
+    assert capsys.readouterr().out == "step 1/2 map check: done\nstep 2/2 map show: done\n"
+
+
 def test_map_check_exits_2_for_a_map_or_movie_that_cannot_be_read(tmp_path, capsys) -> None:
     bad = tmp_path / "bad.npz"
     bad.write_bytes(b"not a map")
