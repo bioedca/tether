@@ -59,6 +59,8 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from tether.gui import screens
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
@@ -593,8 +595,6 @@ class ConditionValidationDialog:
 
         This sets the first size only, so a width that the user drags to is kept.
         """
-        from pyqtgraph.Qt import QtGui
-
         self._dialog.ensurePolished()
         table = self._table
         margins = self._dialog.layout().contentsMargins()
@@ -603,11 +603,7 @@ class ConditionValidationDialog:
         columns = table.horizontalHeader().length() + 2 * table.frameWidth()
         size = self._dialog.sizeHint()
         size.setWidth(max(size.width(), columns + bar + margins.left() + margins.right()))
-        # The dialog opens on the screen of its parent. Never ask the dialog for its screen:
-        # PySide ties the screen object to it, and a later call crashes once it is deleted.
-        parent = self._dialog.parentWidget()
-        screen = QtGui.QGuiApplication.primaryScreen() if parent is None else parent.screen()
-        self._dialog.resize(size.boundedTo(screen.availableSize()))
+        self._dialog.resize(size.boundedTo(screens.free_size(self._dialog)))
 
     def _on_materialize(self) -> None:
         """Materialize button slot — guarded so a refused/failed write reports, not escapes.

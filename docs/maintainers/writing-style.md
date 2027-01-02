@@ -163,6 +163,16 @@ parts and the details. `show_refusal` shows them on the page, in the status bar 
 and writes them to the log. `EmptyState` is the widget for an empty page.
 A test in `tests/test_gui_messages.py` fails when a message names a developer word.
 
+## Rule 12. One home for each passage
+
+- Before you write a passage, search the documentation for it. If it exists, link to it.
+- Keep the full passage on one page, its home. On each other page, write one sentence and a link
+  to the home.
+- A warning is the exception. Write it before each step that it protects (rule 7), and link to the
+  home for the explanation.
+
+Two copies of a passage drift apart, because a correction reaches only one of them.
+
 ## The style budget
 
 The test `tests/test_docs_style_budget.py` counts four things on each nav page and on

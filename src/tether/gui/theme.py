@@ -782,6 +782,20 @@ def style_graphics(graphics: Any, active: Theme | None = None) -> None:
                 label.setText(label.text)
 
 
+#: Where ``tether.analysis.interval_plot`` says which mark of an interval an artist is. The name is
+#: written here too, because the GUI takes no new import from the core (ADR-0100).
+_INTERVAL_MARK_ATTR = "_tether_interval_mark"
+#: The marks of an interval over replicates in a dark theme (#2619): the least contrast to the
+#: paper, and the greatest opacity. The caps keep the band weaker than the lines, and the lines
+#: weaker than the curve of the series (an opacity of 0.8 or 1), also for a layer color that is
+#: itself hard to see on dark paper. The histogram of one series has no curve, but a fill of 0.7.
+_DARK_INTERVAL_MARKS: Mapping[str, tuple[float, float]] = MappingProxyType(
+    {"band": (1.44, 0.5), "replicate": (2.15, 0.79)}
+)
+#: The greatest opacity of a replicate line on that fill.
+_UNDER_A_FILL = 0.69
+
+
 @contextmanager
 def figure_colors(figure: Any, active: Theme | None = None) -> Iterator[None]:
     """Lend a Matplotlib ``Figure`` the colours of ``active`` for one draw (ADR-0174).
@@ -793,7 +807,9 @@ def figure_colors(figure: Any, active: Theme | None = None) -> Iterator[None]:
 
     A data colour stays the one an export writes. So does what lies on the data and not on
     the paper: every mark over a heat map, and a row of markers with no line, such as the
-    peaks on the anticorrelation events.
+    peaks on the anticorrelation events. In a dark theme the band and the replicate lines of an
+    interval keep their colour too, and are less transparent, so that they are as easy to see
+    as on white (#2619).
 
     The figure has its own colours back when the block ends, so a file saved from it at any
     other time is the same in every theme.
@@ -804,6 +820,8 @@ def figure_colors(figure: Any, active: Theme | None = None) -> Iterator[None]:
     undo = _swap_colors(figure, [figure.patch], {"white": paper})
     dark = {"white": paper} if active.base == "dark" else {}
     undo += _swap_colors(figure, before, {"black": ink, **dark})
+    if active.base == "dark":
+        undo += _strengthen_intervals(before, paper)
     try:
         yield
     finally:
@@ -813,6 +831,52 @@ def figure_colors(figure: Any, active: Theme | None = None) -> Iterator[None]:
         known = {id(artist) for artist in before}
         made = [artist for artist in figure.findobj() if id(artist) not in known]
         _swap_colors(figure, made, {ink: "black"})
+
+
+def _strengthen_intervals(
+    artists: Iterable[Any], paper: str
+) -> list[tuple[Callable[[Any], None], Any]]:
+    """Make the marks of an interval less transparent; return the calls that undo it."""
+    from matplotlib.colors import to_hex
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import StepPatch
+
+    artists = list(artists)
+    filled = {id(a.axes) for a in artists if isinstance(a, StepPatch) and a.get_fill()}
+    undo: list[tuple[Callable[[Any], None], Any]] = []
+    for artist in artists:
+        kind = getattr(artist, _INTERVAL_MARK_ATTR, None)
+        if kind is None:
+            continue
+        if kind == "band":
+            (color,) = artist.get_facecolor()
+        else:  # a line on a survival, and an outline on a histogram
+            color = artist.get_color() if isinstance(artist, Line2D) else artist.get_edgecolor()
+        least, most = _DARK_INTERVAL_MARKS[kind]
+        if id(artist.axes) in filled:
+            most = min(most, _UNDER_A_FILL)
+        alpha = artist.get_alpha()
+        undo.append((artist.set_alpha, alpha))
+        artist.set_alpha(_dark_alpha(to_hex(color), alpha, paper, least, most))
+    return undo
+
+
+def _dark_alpha(color: str, alpha: float, paper: str, least: float, most: float) -> float:
+    """Return the opacity at which ``color`` is as easy to see on ``paper`` as on white.
+
+    It is the smallest one, in steps of 0.01 from ``alpha`` to ``most``, that gives the contrast
+    that ``alpha`` gives on white, and ``least`` or more.
+    """
+
+    def contrast(opacity: float, ground: str) -> float:
+        pairs = zip(rgba(color)[:3], rgba(ground)[:3], strict=True)
+        drawn = "".join(f"{round(opacity * c + (1 - opacity) * g):02x}" for c, g in pairs)
+        return contrast_ratio(f"#{drawn}", ground)
+
+    # A renderer rounds each channel its own way, which moves a contrast by less than 1%.
+    wanted = 1.01 * max(least, contrast(alpha, "#ffffff"))
+    steps = (k / 100 for k in range(round(100 * alpha), round(100 * most)))
+    return next((step for step in steps if contrast(step, paper) >= wanted), most)
 
 
 def _swap_colors(

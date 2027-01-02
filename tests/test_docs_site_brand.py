@@ -579,7 +579,7 @@ def _site_section_of_privacy() -> str:
 def _header_asks_the_github_api() -> str | None:
     """``owner/repo`` when the theme's header asks the GitHub API for the repository facts.
 
-    Zensical 0.1.4 (``requirements-docs.txt``) renders ``partials/source.html`` with
+    Zensical 0.1.8 (``requirements-docs.txt``) renders ``partials/source.html`` with
     ``data-md-component="source"`` when ``repo_url`` is set, as Material 9.8 did (ADR-0161),
     and its JavaScript then fetches
     ``https://api.github.com/repos/<owner>/<repo>`` and ``.../releases/latest`` for a

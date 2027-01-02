@@ -55,9 +55,10 @@ def _tree(folder: Path) -> dict[str, bytes]:
 # --- the movie that the installer ships -----------------------------------------------------
 
 
-def test_the_checksum_is_the_one_of_the_documentation_copy() -> None:
+def test_the_checksum_and_the_size_are_the_ones_of_the_documentation_copy() -> None:
     digest = hashlib.sha256(MOVIE.read_bytes()).hexdigest()
     assert digest == sample_data.SAMPLE_SHA256
+    assert MOVIE.stat().st_size == sample_data.SAMPLE_SIZE
     text = MOVIE.with_suffix(".txt").read_text(encoding="utf-8")
     assert digest in text and "GPL-3.0-or-later" in text and "make_tutorial_movie.py" in text
 
@@ -333,6 +334,39 @@ def test_help_open_sample_data_ends_with_the_movie_ready_to_extract(
     assert len(asked) == 1
     assert shell.section == "prepare"
     assert shell.status_message == f"Open sample data: opened {movie}, which was there already"
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("difference", [-1, 0, 1])
+def test_another_movie_of_that_name_is_read_before_the_question_only_at_the_same_size(
+    installed, make_shell, tmp_path, monkeypatch, difference
+) -> None:
+    """A large movie of the user would hold up the window while its bytes are read (#2642)."""
+    folder = tmp_path / "Documents" / "Tether sample"
+    folder.mkdir(parents=True)
+    mine = folder / SAMPLE_NAME
+    mine.write_bytes(b"x" * (MOVIE.stat().st_size + difference))
+    read, at_question = [], []
+
+    def watched(name):
+        real = getattr(Path, name)
+
+        def call(self, *args, **kwargs):
+            read.append(self)
+            return real(self, *args, **kwargs)
+
+        return call
+
+    monkeypatch.setattr("tether.gui.shell._documents_folder", lambda: tmp_path / "Documents")
+    monkeypatch.setattr(sample_data, "_ask_folder", lambda *_args: at_question.append(mine in read))
+    shell = make_shell()
+    with monkeypatch.context() as patched:
+        for name in ("open", "read_bytes"):
+            patched.setattr(Path, name, watched(name))
+        assert shell.open_sample_data() is False
+    # One question, and by then the file was read only if its size could not tell it apart.
+    assert at_question == [difference == 0]
 
 
 @pytest.mark.gui

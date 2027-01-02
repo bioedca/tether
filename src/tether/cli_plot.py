@@ -116,10 +116,7 @@ def _report(result: PlotResult) -> list[str]:
     lines = [f"Wrote {path}" for path in paths]
     lines.append(f"  {outcome.plot_id} of {result.composition.project_path}")
     badges = {entry.label: entry.badge() for entry in outcome.staleness}
-    units = {
-        entry.label: "in frames" if entry.dt is None else f"{entry.dt:g} s per frame"
-        for entry in outcome.frame_times
-    }
+    units = {entry.label: entry.words() for entry in outcome.frame_times}
     models = {fit.label: f"model {fit.text()}" for fit in outcome.fits}
     for entry in outcome.molecules:
         parts = [f"{len(entry.molecule_ids)} molecule(s) read", badges.get(entry.label)]

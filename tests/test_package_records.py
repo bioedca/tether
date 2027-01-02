@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Analysis sets and result snapshots in the deposit package (#1853, ADR-0166).
+"""Analysis sets, result snapshots and figure files in the deposit package (ADR-0166).
 
 Headless (no Qt). Each test writes a real package folder from projects that hold a frozen
 analysis set, and most of them an exported result. Nothing here is a scientific oracle.
@@ -35,6 +35,11 @@ from tether.services.plots import PlotSeries  # noqa: E402
 from tether.services.snapshots import export_result  # noqa: E402
 
 TDP = "population_transition_density"
+#: The note of a result of `_export` when none of its files was given (#2432).
+NOT_GIVEN = (
+    "these files of the result 1 are not in the package, because they were not given: "
+    "fig.svg, fig.provenance.json"
+)
 
 
 def _experiment(folder: Path, name: str):
@@ -436,18 +441,18 @@ def test_the_check_shows_each_note_of_the_plan(two, tmp_path, monkeypatch, capsy
     _export(owner, version, tmp_path / "out")
     args = ["package", "check", str(owner.path), "--analysis-set", "WT/v1", "--result", "1"]
     assert main([*args, "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["notes"] == []
-    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["notes"] == [NOT_GIVEN]
+    assert main(args[:-2]) == 0  # no result, so nothing to say
     assert "note: " not in capsys.readouterr().out
 
     _edit(owner.path, "molecules", analysis_window=[(2, 6)])
     given = {"analysis_sets": ["WT/v1"], "results": ["1"]}
-    (note,) = P.plan_package([owner.path], **given).notes
-    assert "the window of 1 molecule(s) changed" in note
+    note, absent = P.plan_package([owner.path], **given).notes
+    assert "the window of 1 molecule(s) changed" in note and absent == NOT_GIVEN
     check = check_package([owner.path], **given)
-    assert check.notes == (note,) and check.ready
+    assert check.notes == (note, NOT_GIVEN) and check.ready
     assert main([*args, "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["notes"] == [note]
+    assert json.loads(capsys.readouterr().out)["notes"] == [note, NOT_GIVEN]
     assert main(args) == 0
     assert f"  note: {note}" in capsys.readouterr().out.splitlines()
 
@@ -456,4 +461,169 @@ def test_the_check_shows_each_note_of_the_plan(two, tmp_path, monkeypatch, capsy
     (owner.path.parent / "one.tif").write_bytes(b"another movie")
     assert main(args) == 3  # for the movie: a note changes no exit code
     lines = capsys.readouterr().out.splitlines()
-    assert [n for n in lines if "note: " in n] == ["  note: µ\\x1b[2J changed", "  note: stale"]
+    assert [n for n in lines if "note: " in n] == [
+        "  note: µ\\x1b[2J changed",
+        "  note: stale",
+        f"  note: {NOT_GIVEN}",
+    ]
+
+
+# --- the figure files of a result (#2432) -------------------------------------------------------
+
+
+@pytest.fixture
+def exported(two, tmp_path: Path):
+    """A project with an exported result: ``(project, result, figure, provenance file)``."""
+    owner, _, version = two
+    result = _export(owner, version, tmp_path / "out")
+    return owner, result, tmp_path / "out" / "fig.svg", tmp_path / "out" / "fig.provenance.json"
+
+
+def test_a_figure_file_enters_with_a_link_to_its_result(exported, tmp_path) -> None:
+    owner, result, figure, provenance = exported
+    # The checksum finds the result, so a file that the user renamed is the figure too.
+    figure = figure.rename(tmp_path / "Figure 2.svg")
+    before = P.write_package(P.plan_package([owner.path], results=["1"]), tmp_path / "without")
+    given = {"results": ["1"], "figure_files": [figure, provenance]}
+    plan = P.plan_package([owner.path], **given)
+    assert plan.notes == ()
+    out, manifest = _write(tmp_path, [owner.path], **given)
+
+    (of_result,) = _kind(manifest, "result_snapshot")
+    for kind, source, recorded, link in (
+        ("result_figure", figure, result.figures["svg"], {"rel": "figure", "format": "svg"}),
+        ("result_provenance", provenance, result.provenance, {"rel": "provenance"}),
+    ):
+        (entry,) = _kind(manifest, kind)
+        data = source.read_bytes()
+        assert entry.path == f"results/{recorded.sha256[:12]}/{recorded.file}"
+        assert (entry.size, entry.sha256) == (len(data), hashlib.sha256(data).hexdigest())
+        assert entry.links == ({**link, "entry": of_result.path},)
+        assert (out / entry.path).read_bytes() == data
+    assert manifest.version == 3
+    assert "of the kind result_figure" in manifest.readme
+    assert P.verify_package(out) == ()
+    check = check_package([owner.path], **given)
+    files = [p for p in out.rglob("*") if p.is_file()]
+    assert check.ready and check.files == len(files) and {figure, provenance} <= {*check.inputs}
+
+    # Without the files, the manifest is the one of version 2, with its README.
+    rest = [e for e in manifest.entries if e.kind not in ("result_figure", "result_provenance")]
+    assert before.version == 2 and list(before.entries) == rest
+    assert before.readme.endswith(
+        "The data tables of the figure are CSV files here. "
+        "The figure files are not in the package.\n"
+    )
+    assert P.verify_package(tmp_path / "without") == ()
+
+
+def test_a_file_of_a_result_that_was_not_given_is_noted(exported, tmp_path) -> None:
+    owner, _, figure, _ = exported
+    assert P.plan_package([owner.path], results=["1"]).notes == (NOT_GIVEN,)
+    plan = P.plan_package([owner.path], results=["1"], figure_files=[figure])
+    assert plan.complete and plan.notes == (NOT_GIVEN.replace("fig.svg, ", ""),)
+    P.write_package(plan, tmp_path / "pkg")
+    assert P.verify_package(tmp_path / "pkg") == ()
+
+
+def test_a_figure_file_of_no_result_of_the_package_is_refused(
+    exported, tmp_path, monkeypatch
+) -> None:
+    owner, _, figure, provenance = exported
+    other = tmp_path / "other.svg"
+    other.write_bytes(figure.read_bytes() + b" ")
+    given = {"results": ["1"], "figure_files": [figure, other, provenance]}
+    with pytest.raises(P.PackageError, match="no result of the package has a figure") as caught:
+        P.plan_package([owner.path], **given)
+    assert caught.value.problems == (str(other),)
+    # A figure file needs its result in the package.
+    with pytest.raises(P.PackageError, match="no result of the package has a figure"):
+        P.plan_package([owner.path], analysis_sets=["WT/v1"], figure_files=[figure])
+    # While the project of the result was not read, nobody knows whose file it is.
+    _cloud(monkeypatch, owner.path)
+    plan = P.plan_package([owner.path], download=False, **given)
+    assert len(plan.placeholders) == 1 and not plan.complete
+
+
+def test_a_figure_file_that_is_not_read_stops_the_package(exported, tmp_path, monkeypatch) -> None:
+    owner, _, figure, provenance = exported
+    gone = tmp_path / "gone.svg"
+    plan = P.plan_package([owner.path], results=["1"], figure_files=[gone, provenance])
+    assert len(plan.missing) == 1
+    assert plan.missing[0].startswith(f"figure file: {gone} cannot be read")
+    assert plan.notes == (
+        "these files of the result 1 are not in the package, because they were not given or not "
+        "read: fig.svg",
+    )
+    reads = _cloud(monkeypatch, figure)
+    check = check_package([owner.path], results=["1"], figure_files=[figure, provenance])
+    assert len(check.placeholders) == 1 and not check.ready
+    assert check.placeholders[0].startswith(f"figure file: {figure} was not read")
+    assert reads == []
+
+
+def test_verify_checks_a_figure_file_against_the_snapshot(exported, tmp_path) -> None:
+    owner, _, figure, provenance = exported
+    given = {"results": ["1"], "figure_files": [figure, provenance]}
+    out, manifest = _write(tmp_path, [owner.path], **given)
+    (entry,) = _kind(manifest, "result_figure")
+
+    def other_format(_, e) -> None:
+        e["result_figure"]["links"][0]["format"] = "pdf"
+
+    def other_result(_, e) -> None:
+        e["result_provenance"]["links"][0]["entry"] = e["analysis_set"]["path"]
+
+    def no_link(_, e) -> None:
+        e["result_figure"]["links"] = []
+
+    def other_kind(_, e) -> None:
+        e["result_figure"]["kind"] = "result_table"
+
+    def version_2(data, _) -> None:
+        data["version"] = 2
+
+    for change, message in (
+        (other_format, "the project copies do not confirm it"),
+        (other_result, "the project copies do not confirm it"),
+        (no_link, "does not have the link"),
+        (other_kind, "has the kind result_table, and it is a result_figure"),
+        (version_2, "the manifest is version 2, and an entry of it needs 3"),
+    ):
+        problems = _change(out, change)
+        assert any(message in p for p in problems), (change.__name__, problems)
+
+    # Another figure with its own checksum in the manifest is not the one of the snapshot.
+    changed = figure.read_bytes() + b" "
+    (out / entry.path).write_bytes(changed)
+    assert P.verify_package(out) == (
+        f"{entry.path} has another size or checksum than the manifest",
+    )
+
+    def rehash(_, e) -> None:
+        sha256 = hashlib.sha256(changed).hexdigest()
+        e["result_figure"] |= {"size": len(changed), "sha256": sha256}
+
+    assert _change(out, rehash) == (f"{entry.path} is not the record that its project stores",)
+
+
+def test_the_command_line_takes_the_figure_files(exported, tmp_path, capsys) -> None:
+    owner, _, figure, provenance = exported
+    args = [str(owner.path), "--result", "1", "--figure", str(figure)]
+    out = tmp_path / "pkg"
+    assert main(["package", "create", "-o", str(out), *args]) == 0
+    note = NOT_GIVEN.replace("fig.svg, ", "")
+    assert f"  note: {note}" in capsys.readouterr().out.splitlines()
+    assert main(["package", "verify", str(out)]) == 0
+    capsys.readouterr()
+    assert main(["package", "check", "--json", *args, "--figure", str(provenance)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["notes"] == [] and report["ready"]
+    # The report never goes over a figure file, and a file of no result is refused by name.
+    assert main(["package", "check", *args, "--report", str(figure)]) == 2
+    assert "is a file that the check reads" in capsys.readouterr().err
+    wrong = tmp_path / "wrong.svg"
+    wrong.write_bytes(b"<svg/>")
+    assert main(["package", "create", "-o", str(tmp_path / "p2"), *args, "--figure", str(wrong)])
+    assert str(wrong) in capsys.readouterr().err
+    assert not (tmp_path / "p2").exists()

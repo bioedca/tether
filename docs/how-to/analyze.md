@@ -62,7 +62,8 @@ The **Analyze** section draws each population plot of Tether. It has three parts
 - **Plot settings** — the bins, the limits of the axes and the other settings of the plot. See
   [Change how a plot looks](#change-how-a-plot-looks-and-read-its-values).
 - The figure. It is the same figure that an export writes. Its background and text take the
-  colors of the window theme. An exported file always has black text on white.
+  colors of the window theme. In a dark theme, the error bars over replicates are also less
+  transparent. An exported file always has black text on white.
 
   The window can place the parts of the figure in another way than the file. The legend and the
   numbers of a plot go under it when they would cover a curve or each other. In a narrow window,
@@ -260,7 +261,8 @@ A message then says so.
 
 Under each plot, a footer says what the figure shows, so that you can publish it as it is. It
 gives the FRET efficiency, the replicates, the error bars, the state model and the Tether version.
-For dwell times, it also gives the unit of the rates.
+For dwell times, it also gives the unit of the rates. For transition probabilities, it gives the
+frame time.
 For example:
 
 ```text
@@ -414,6 +416,29 @@ A plot of movies with different frame times is refused, in both units. Draw each
 own plot. Molecules with no linked movie have no frame time. Tether refuses to mix them with
 molecules that have a verified one.
 
+### Transition probabilities are per frame
+
+**Transition-probability histogram** draws, for each molecule, the probability to go from one
+state to another in one frame. So the value depends on the frame time.
+
+For example, a molecule has the states 0, 0, 1, 1, 0 in frames of 50 ms. Then P(0 → 1) is 0.5.
+Sampled every 100 ms, the same molecule has the states 0, 1, 0. Then P(0 → 1) is 1. So two values
+at different frame times can differ with no difference in the kinetics.
+
+The plot needs one frame time for all its molecules. It follows these rules:
+
+- **One verified frame time.** The plot is drawn. The line under the title, the footer and the
+  provenance file give the frame time.
+- **Different frame times.** The plot is refused, and the reason names each frame time. This
+  applies to two layers, and to the movies of one layer. Molecules with a verified frame time
+  beside molecules without one are refused too. Draw each frame time in its own plot.
+- **No verified frame time.** The plot is drawn, with a warning above it. The frames then have an
+  unknown length, so do not compare the values with those of another movie.
+  [Confirm the frame time](#rates-in-s1-or-per-frame) to remove the warning.
+
+The frame time never changes a value of the plot. Tether does not convert the probabilities to
+rates.
+
 ### Stale fits
 
 A fit is *stale* for a molecule when the molecule's inputs changed after the fit. A new α or γ
@@ -463,7 +488,8 @@ A name such as `movie-dwell-time-survival` gives four files:
 - `movie-dwell-time-survival.png`, for a slide.
 - `movie-dwell-time-survival.provenance.json`, which records what the figure shows. For each
   series it gives the parameters of the plot. A plot that reads a fit also records the model and
-  the choice about stale fits. A plot with a time axis records the frame time and its source.
+  the choice about stale fits. A plot with a time axis records the frame time and its source. The
+  transition-probability histogram records them too, and says that its probability is per frame.
 
 The files hold the plot, the series, the colors and the limits that you see. Their size does not
 follow the window: a figure of one panel is 6.4 × 4.8 inches. A very long footer makes it higher.

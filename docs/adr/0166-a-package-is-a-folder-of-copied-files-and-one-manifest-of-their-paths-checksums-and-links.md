@@ -288,3 +288,37 @@ what was analyzed, and the project copy states what the project holds now.
 **The verify.** `verify_package` plans these entries again from the project copies in the package.
 An entry must have the kind, the checksum and the links of that plan. Each entry of that plan must
 be in the manifest. An entry that no project copy stores is a problem.
+
+## Amendment, 2027-01-01 — the figure files of a result (#2432)
+
+The amendment of 2026-12-26 above leaves the figure files out, because a project does not hold
+them. FR-DEPOSIT-1 names the figures as a part of the full dependency set. A result snapshot
+records the name, the size and the SHA-256 of each figure file and of the provenance file of the
+export. So the caller gives the files, as for a map file, and the checksum decides which result a
+file belongs to.
+
+**The entries.** A figure file is an entry of the new kind `result_figure`, and the provenance
+file is one of the new kind `result_provenance`. Both are in `results/`. The file name is the one
+that the snapshot records, also when the user renamed the file, because the provenance file names
+the figures. Each entry has one link for each result of the package that records the file:
+
+| Rel | On | What it names |
+|---|---|---|
+| `figure` | `result_figure` | The `entry` of the result, with the `format` of the figure, such as `svg` |
+| `provenance` | `result_provenance` | The `entry` of the result |
+
+**The version.** An older reader refuses the two kinds. So a package that holds such an entry has
+manifest version 3. A package with none of them has the manifest that it had before, of version 1
+or 2, with the same text. The README says that the figure files are not in the package only when
+none is.
+
+**The plan.** `plan_package` takes the files in `figure_files`. It refuses a file whose checksum
+no result of the package records, and the message names the file. While a project or a record was
+not read, the plan names that problem and not the file. A given file that cannot be read stops
+the package, as a map file does. A file of a result that was not given is in the notes of the
+plan, and the package is still written. The project cannot say where the file is, and the user
+can have deleted it.
+
+**The verify.** `verify_package` plans the entries of these files from the snapshots in the
+project copies. An entry must have the kind, the checksum and the links of that plan. A file of
+that plan that is not in the manifest is no problem.

@@ -3541,6 +3541,40 @@ def _states(section) -> dict[str, int]:
     return {name: box.value() for name, box in section.state_boxes.items()}
 
 
+def test_the_window_applies_the_frame_time_rule_to_the_probability_plot(qtbot, modelled) -> None:
+    """A probability per frame is drawn for one frame time, or with a warning (#2669)."""
+    from tether.gui.analysis_section import AnalysisSection
+    from tether.imaging.extract import read_molecules
+
+    path, _keys = modelled
+    (movie,) = {m.decode() for m in read_molecules(path)["movie_id"]}
+    times = {movie: 0.1}
+    page = AnalysisSection(frame_times=lambda _project: dict(times))
+    qtbot.addWidget(page.widget)
+    try:
+        page.set_project(path)
+        page.set_plot(_PROBABILITY)
+        assert page.outcome.drawn, page.empty_text
+        assert page.stale_warning_text is None
+        assert "Frame time 0.1 s, verified" in _all_texts(page.outcome.figure)
+        times[movie] = None
+        page.refresh()
+        assert page.outcome.drawn, page.empty_text
+        assert "per frame of an unknown length" in page.stale_warning_text
+        import h5py
+
+        with h5py.File(path, "r+") as handle:
+            table = handle["molecules/table"][:]
+            table["movie_id"][2:] = b"another"
+            handle["molecules/table"][:] = table
+        times.update({movie: 0.1, "another": 0.05})
+        page.refresh()
+        assert not page.outcome.drawn
+        assert "different frame times" in page.empty_text
+    finally:
+        page.close()
+
+
 def test_a_model_without_the_chosen_state_draws_the_first_state_and_says_so(
     section, two_models
 ) -> None:

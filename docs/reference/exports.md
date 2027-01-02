@@ -791,7 +791,7 @@ The fourteen renderers follow, with the plot that each produces. The plot ids ar
 | `render_histogram2d` | `Histogram2D` | A2 time-vs-signal heatmap | `Time (s)` when `time_dt != 1.0`, otherwise `Frame` |
 | `render_transition_density` | `TransitionDensityPlot` or `SmoothedTransitionDensity` | B1 transition-density plot | Initial *E* (dimensionless) |
 | `render_dwell_survival` | `DwellTimeAnalysis` | B2 survival curve (+ residual panel when a fit succeeded) | `Dwell time (s)` when `dt != 1.0`, otherwise `Dwell time (frames)` |
-| `render_transition_prob` | `TransitionProbHistogram` | B3 transition-probability histogram | Probability per molecule (dimensionless) |
+| `render_transition_prob` | `TransitionProbHistogram` | B3 transition-probability histogram | `Transition probability per frame` (dimensionless), one value for each molecule |
 | `render_state_number` | `StateNumberCounts` | C1 state-number distribution | Number of occupied states (a count) |
 | `render_raw_fret_cloud` | `RawFretCloud` | QC raw FRET cloud | `Time (s)` when `time_dt != 1.0`, otherwise `Frame` |
 | `render_cross_correlation` | `CrossCorrelation` | Donor–acceptor cross-correlation | `Lag (frames)`, always frames. There is no seconds variant. |
@@ -821,6 +821,7 @@ The footer gives these facts, in this order:
 | Replicate level | One of the two levels below, with the counts. A figure of two to six series says it for each series, after its name. A figure with more series gives the totals of each level. |
 | Error bars | What the error bars or the band show, or `No error bars or intervals are drawn.` |
 | Unit of the rates | For dwell times: `Times are in seconds and rates in s⁻¹.` or `Times are in frames and rates are per frame.` |
+| Frame time of the probabilities | For transition probabilities: `Transition probabilities are per frame, and the verified frame time is 0.1 s.` or `Transition probabilities are per frame, and the frame time is not verified.` |
 | State model | The family of the fit and its number of states, for a plot that reads a fit. A fit with no parity evidence [says so](#what-each-fit-can-be-used-for). |
 | Analysis set | The name and the version of each analysis set that the figure draws. |
 | Other projects | How many molecules of an analysis set the figure leaves out, because they are [in other projects](#a-figure-of-a-set-reads-one-project). With several series, the number of each series that leaves some out. Absent when there are none. |
@@ -1265,10 +1266,10 @@ frame time of the result, as the `units` line says.
 | | | `unit` | — | The unit of the parameter: `1/s` or `per frame` for a rate, and `dimensionless` otherwise. |
 | | | `value`, `stderr`, `ci_halfwidth` | the unit in `unit` | The estimate, its standard error (1 σ) and the half-width of its confidence interval. |
 | | | `ci_level` | fraction | The confidence level of `ci_halfwidth`. |
-| `render_transition_prob` | `data` | `bin_left`, `bin_right` | dimensionless | The bin edges of the transition probability per molecule. |
+| `render_transition_prob` | `data` | `bin_left`, `bin_right` | dimensionless | The bin edges of the transition probability per frame, one value for each molecule. |
 | | | `value` | counts or density | Counts, or density. |
 | | `model` | `curve` | — | `kde`. |
-| | | `x` | dimensionless | The probability. |
+| | | `x` | dimensionless | The transition probability per frame. |
 | | | `value` | density | The KDE density. |
 | `render_state_number` | `data` | `n_states` | count | The number of occupied states. |
 | | | `molecules` | count | How many molecules have that many. |
@@ -1394,10 +1395,11 @@ The number counts only molecules of other projects. A molecule that is left out 
 such as a stale fit, is not in it. A series with no molecule in the project is refused, because the
 figure would be empty.
 
-One number of a stored result can be unknown. A result names a series by its label, and a condition
-group can have the label of a condition. When the figure read no molecule, for example because each
-fit is stale, the result does not tell which of the two it was. `tether results show` then says that
-the number is not known, and `snapshot.elsewhere()` gives `None`.
+One number of a stored result can be unknown. A result names a series by its label. In a version of
+a set that an earlier Tether froze, a condition group can have the label of a condition. When the
+figure read no molecule, for example because each fit is stale, the result does not tell which of the
+two it was. `tether results show` then says that the number is not known, and `snapshot.elsewhere()`
+gives `None`. A [freeze](../cli.md#tether-set-freeze) now refuses a set with two equal labels.
 
 <a id="provenance-sidecar"></a>
 

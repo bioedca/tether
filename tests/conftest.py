@@ -257,9 +257,25 @@ def _widgets_alive() -> int:
     """The number of widgets in this process, or 0 where no test has imported them.
 
     The binding is read from ``sys.modules``, so a session with no GUI test imports nothing.
+
+    The garbage collector is off during the count (#2660). ``allWidgets`` copies the addresses
+    of all widgets, then makes a Python object for each. To mark a widget that never had one,
+    PySide6 gives it a property, and Qt sends an event for that. Once a test has started Tether
+    with ``create_shell``, the wheel filter of the application (``install_wheel_guard``) runs
+    Python code for each such event, so a pass of the collector can start there. It deleted
+    widgets of the shell that the test had closed, PySide6 went on with their addresses and
+    wrote into the freed memory, and the worker crashed.
     """
     widgets = sys.modules.get("PySide6.QtWidgets")
-    return len(widgets.QApplication.allWidgets()) if widgets is not None else 0
+    if widgets is None:
+        return 0
+    collects = gc.isenabled()
+    gc.disable()
+    try:
+        return len(widgets.QApplication.allWidgets())
+    finally:
+        if collects:
+            gc.enable()
 
 
 def _read_the_whole_heap() -> None:

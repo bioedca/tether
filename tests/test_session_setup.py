@@ -265,6 +265,52 @@ def test_4_no_pass_followed():
 """
 )
 
+_A_PASS_DUE_DURING_THE_COUNT = (
+    _HEAD
+    + """
+from PySide6 import QtCore, QtWidgets
+
+APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+EVENTS = []
+
+
+class Filter(QtCore.QObject):  # as the wheel filter of a Tether that a test started
+    def eventFilter(self, watched, event):
+        gc.set_threshold(1, 1, 1)  # a pass is due from here on, and not before the count
+        EVENTS.append(event.type())
+        return False
+
+
+def test_1_the_count_survives_a_pass_that_is_due_while_it_runs():
+    # The field inside each box has no Python object until the count makes one.
+    KEPT.extend(QtWidgets.QSpinBox() for _ in range(1000))
+    KEPT.append(Filter(APP))
+    APP.installEventFilter(KEPT[-1])
+    for _ in range(50):  # closed windows that only the collector frees
+        window = Thing()
+        window.widget = QtWidgets.QWidget()
+        for _ in range(3):
+            QtWidgets.QLabel(window.widget)
+    EVENTS.clear()
+    before = gc.get_threshold()
+    gc.set_threshold(0)  # no pass
+    gc.enable()
+    try:
+        counted = conftest._widgets_alive()
+        assert gc.isenabled()
+    finally:
+        gc.disable()
+        gc.set_threshold(*before)
+    assert counted == 2 * 1000 + 4 * 50
+    assert len(EVENTS) >= 1000  # the count did run the filter, where a pass can start
+
+
+def test_2_a_collector_that_was_off_stays_off():
+    conftest._widgets_alive()
+    assert not gc.isenabled()
+"""
+)
+
 _NO_WIDGETS_IMPORTED = (
     _HEAD
     + _WAITED
@@ -476,6 +522,14 @@ def test_no_pass_follows_while_the_tests_have_left_few_widgets(tmp_path) -> None
     proc = _run(tmp_path, _FEW_WIDGETS_LEFT)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "4 passed" in proc.stdout
+
+
+@pytest.mark.gui
+def test_the_collector_does_not_run_while_the_widgets_are_counted(tmp_path) -> None:
+    """A pass there frees widgets that PySide6 is still listing, and the process crashes (#2660)."""
+    proc = _run(tmp_path, _A_PASS_DUE_DURING_THE_COUNT)
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "2 passed" in proc.stdout
 
 
 def test_the_count_of_the_widgets_imports_no_qt_binding(tmp_path) -> None:

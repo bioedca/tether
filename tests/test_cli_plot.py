@@ -61,6 +61,7 @@ MODEL = "vbconhmm"
 E_PLOT = "population_apparent_e_histogram"
 STATES_PLOT = "population_state_number"
 DWELL = "population_dwell_times"
+PROBABILITY = "population_transition_prob_histogram"
 WHEN = "2026-01-01T00:00:00+00:00"
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
@@ -265,6 +266,32 @@ def test_the_frame_time_comes_from_the_movies_and_a_mix_is_refused(one, tmp_path
     out = tmp_path / "mixed.svg"
     assert main(["plot", composition, "-o", str(out)]) == 1
     assert "different frame times" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_a_probability_per_frame_needs_one_frame_time(one, tmp_path, capsys) -> None:
+    """The transition-probability histogram has no time axis, and the rule holds (#2669)."""
+    from tether.project.movie_metadata import confirm_frame_time, set_frame_time
+
+    composition = _saved(one, PROBABILITY)
+    assert main(["plot", composition, "-o", str(tmp_path / "unknown.svg")]) == 0
+    printed = capsys.readouterr()
+    (warning,) = [line for line in printed.err.splitlines() if "frame time" in line]
+    assert "per frame of an unknown length" in warning and "in seconds" not in warning
+    assert "molecule(s) read" in printed.out and "frame time not verified" in printed.out
+
+    for movie in ("mov-1", "mov-2"):
+        set_frame_time(one, movie, 0.1)
+        confirm_frame_time(one, movie)
+    assert main(["plot", composition, "-o", str(tmp_path / "known.svg")]) == 0
+    printed = capsys.readouterr()
+    assert "0.1 s per frame" in printed.out and "frame time" not in printed.err
+
+    set_frame_time(one, "mov-2", 0.05)
+    confirm_frame_time(one, "mov-2")
+    out = tmp_path / "mixed.svg"
+    assert main(["plot", composition, "-o", str(out)]) == 1
+    assert "mov-1: 0.1 s per frame, mov-2: 0.05 s per frame" in capsys.readouterr().err
     assert not out.exists()
 
 
@@ -513,6 +540,35 @@ def test_a_set_a_version_or_a_series_that_does_not_exist_is_refused(with_set, tm
         _plot(_saved(with_set, series=(picked,)), out, analysis_set="WT")
     assert _files(out.parent) == {}
     assert snap.read_result_snapshots(with_set) == []
+
+
+def test_a_label_of_two_series_of_a_version_is_refused(one, tmp_path, capsys, monkeypatch) -> None:
+    me = Actor.person("A. Curator")
+    keys = tuple(f"one-{i}" for i in range(6))
+    groups = {"a": ((sets.OWNER, "b"),)}
+    made = sets.AnalysisSetDefinition(
+        "WT", AnalysisMode.APPARENT, {sets.OWNER: keys}, groups=groups
+    )
+    owner = Project.open(one)
+    with owner.write_lock(), monkeypatch.context() as before:
+        before.setattr(sets, "_label_problems", lambda series: [])  # a version before #2632
+        version = sets.freeze_analysis_set(
+            owner, sets.save_analysis_set(owner, made, me).set_id, me
+        )
+    assert [s.label for s in version.series()] == ["a", "a"]
+    stored = one.read_bytes()
+    # By the name of the selection, and by the label of a series whose selection has no such name.
+    picked = series_text(PlotSeries("a", SavedSelection("picked", str(one), ("one-0",))))
+    for series in ("condition=a", picked):
+        argv = ["plot", _saved(one, series=(series,)), "-o", str(tmp_path / "out.svg")]
+        assert main([*argv, "--set", "WT"]) == 2
+        said = "version 1 of the analysis set 'WT' has 2 series with the label 'a'"
+        assert said in capsys.readouterr().err
+    assert not list(tmp_path.glob("out*"))
+    assert one.read_bytes() == stored
+    # A figure of the whole version names no series by its label.
+    whole = _plot(_saved(one), tmp_path / "out" / "fig.svg", analysis_set="WT")
+    assert whole.snapshot is not None
 
 
 def test_a_set_that_is_not_frozen_is_refused(one, tmp_path) -> None:
