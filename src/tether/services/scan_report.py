@@ -8,7 +8,7 @@ them. [`report_png`][] puts them into the image of the report that ``tether scan
 ``tether scan select`` write. The model scan page of #940 draws with the same functions.
 
 A state is named by its level of E ([`state_texts`][]). The fits read apparent E, and so does the
-histogram: it holds the frames that the fit read, and no others.
+histogram: it holds the frames that the model was fitted to, and no others.
 """
 
 from __future__ import annotations
@@ -57,11 +57,56 @@ def state_texts(fit: ComparedFit) -> tuple[str, ...]:
     )
 
 
-def fitted_values(path: str | Path, fit: ComparedFit) -> np.ndarray:
-    """Return the apparent E of each frame that ``fit`` read (a read).
+def _fitted_molecules(path: str | Path, fit: ComparedFit) -> frozenset[tuple[str, str]]:
+    """Return the project reference and the id of each molecule that the model was fitted to.
 
-    Raises ``ValueError`` with the reason when the fit is stale: the project then has other
-    data than the fit read.
+    A fit can leave out a molecule that it was given, for example one with too few frames. Such
+    a molecule has no state in any frame. ``ValueError`` when the stored paths do not say which
+    molecules were left out.
+    """
+    from tether.idealize import NO_STATE
+    from tether.project.scan import read_scan_model
+
+    given = [(ref, molecule_id) for ref, molecule_id, _ in fit.candidate.molecules]
+    n_fitted = fit.candidate.facts.states.n_molecules
+    if n_fitted == len(given):
+        return frozenset(given)
+    paths = read_scan_model(path, fit.name).state_paths
+    found = frozenset(m for m, row in zip(given, paths, strict=True) if (row != NO_STATE).any())
+    if len(found) != n_fitted:
+        raise ValueError(
+            f"the fit took {n_fitted} of {len(given)} molecules, and does not say which"
+        )
+    return found
+
+
+def fitted_values(
+    path: str | Path,
+    fit: ComparedFit,
+    known: dict[frozenset[tuple[str, str]], np.ndarray] | None = None,
+) -> np.ndarray:
+    """Return the apparent E of each frame that ``fit`` was fitted to (a read).
+
+    Parameters
+    ----------
+    path : str or Path
+        The project file.
+    fit : ComparedFit
+        The fit.
+    known : dict, optional
+        The values that earlier calls read, by the molecules of their fit. Fits of the same
+        molecules then read the files once. Use it only while the project does not change.
+
+    Returns
+    -------
+    numpy.ndarray
+        The values, without the frames that have none.
+
+    Raises
+    ------
+    ValueError
+        The fit is stale: the project then has other data than the fit read. Or the fit left out
+        molecules and does not say which.
     """
     from tether.project.analysis_sets import read_project_links
     from tether.project.idealize import _resolve_quantity
@@ -69,8 +114,11 @@ def fitted_values(path: str | Path, fit: ComparedFit) -> np.ndarray:
 
     if fit.stale:
         raise ValueError(f"the fit is stale: {'; '.join(fit.stale)}")
+    molecules = _fitted_molecules(path, fit)
+    if known is not None and molecules in known:
+        return known[molecules]
     wanted: dict[str, set[str]] = {}
-    for ref, molecule_id, _ in fit.candidate.molecules:
+    for ref, molecule_id in sorted(molecules):
         wanted.setdefault(ref, set()).add(molecule_id)
     links = read_project_links(path)
     donor, acceptor = _resolve_quantity(_QUANTITY)
@@ -90,7 +138,10 @@ def fitted_values(path: str | Path, fit: ComparedFit) -> np.ndarray:
             with np.errstate(divide="ignore", invalid="ignore"):
                 found.append(a / (d + a))
     values = np.concatenate(found) if found else np.empty(0)
-    return values[np.isfinite(values)]
+    values = values[np.isfinite(values)]
+    if known is not None:
+        known[molecules] = values
+    return values
 
 
 def _say(ax: Axes, text: str) -> None:
@@ -126,9 +177,10 @@ def draw_states(
     states = fit.candidate.facts.states
     family = fit.context.family
     title = f"{family}, K = {fit.nstates}"
+    # The mark stays when there is no histogram to draw.
     marked = f"{title}, {fit.parity}" if fit.parity else title
     score = "no score" if fit.score is None else f"{_score_name(fit)}: {fit.score:.6g}"
-    ax.set_title(marked if brief else f"{title}\n{score}", fontsize=_SMALL)
+    ax.set_title(marked if brief else f"{marked}\n{score}", fontsize=_SMALL)
     if isinstance(values, str):
         _say(ax, f"No histogram: {values}")
         return
@@ -171,8 +223,7 @@ def draw_states(
         return
     source = f"SD from: {states.sd_source}" if states.means else states.sd_source
     counts = f"{states.n_molecules} molecules, {states.n_frames} frames; {source}"
-    parity = f"\n{fit.parity}" if fit.parity else ""
-    ax.set_title(f"{title}\n{score}\n{counts}{parity}", fontsize=_SMALL)
+    ax.set_title(f"{marked}\n{score}\n{counts}", fontsize=_SMALL)
 
 
 def draw_scores(ax: Axes, fits: Sequence[ComparedFit], *, shown: str = "") -> None:
@@ -248,9 +299,8 @@ def report_png(path: str | Path, fits: Sequence[ComparedFit], chosen: str = "") 
     for ax in panels.flat:
         ax.set_axis_off()
     row = 0
+    known: dict[frozenset[tuple[str, str]], np.ndarray] = {}
     for members in contexts.values():
-        # The fits of one context read the same data, and a stale one has no histogram.
-        values: np.ndarray | str | None = None
         for n, ax in enumerate(panels[row:].flat):
             if n > len(members):
                 break
@@ -259,9 +309,7 @@ def report_png(path: str | Path, fits: Sequence[ComparedFit], chosen: str = "") 
                 draw_scores(ax, members)
                 continue
             fit = members[n - 1]
-            if values is None or isinstance(values, str) or fit.stale:
-                values = values_or_reason(path, fit)
-            draw_states(ax, fit, values)
+            draw_states(ax, fit, values_or_reason(path, fit, known))
             if fit.name == chosen:
                 ax.set_title("SELECTED: " + ax.get_title(), fontsize=_SMALL, fontweight="bold")
         row += math.ceil((1 + len(members)) / _COLUMNS)
@@ -273,9 +321,13 @@ def report_png(path: str | Path, fits: Sequence[ComparedFit], chosen: str = "") 
     return out.getvalue()
 
 
-def values_or_reason(path: str | Path, fit: ComparedFit) -> np.ndarray | str:
+def values_or_reason(
+    path: str | Path,
+    fit: ComparedFit,
+    known: dict[frozenset[tuple[str, str]], np.ndarray] | None = None,
+) -> np.ndarray | str:
     """Return the values of [`fitted_values`][], or why there are none."""
     try:
-        return fitted_values(path, fit)
+        return fitted_values(path, fit, known)
     except (OSError, ValueError, KeyError) as exc:
         return str(exc)

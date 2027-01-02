@@ -8,12 +8,14 @@ come from the stand-in sidecar of ``tests/test_scan.py``: two states have the be
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
 import pytest
 
 h5py = pytest.importorskip("h5py")
+np = pytest.importorskip("numpy")
 
 from test_cli_deposit import _split_as_the_shell_does  # noqa: E402, PLC2701
 from test_scan import _bytes, _locked, _request, frozen, sidecar  # noqa: E402, F401, PLC2701
@@ -226,6 +228,33 @@ def test_the_histogram_has_the_frames_of_the_fit_only(conditions) -> None:  # no
     assert ax.texts[0].get_text().startswith("No histogram: the fit is stale")
 
 
+def test_a_molecule_that_the_fit_left_out_is_not_in_the_histogram(frozen, sidecar, monkeypatch):  # noqa: F811
+    path, _ = frozen
+
+    def leave_out(smd_path, *, nstates, **options):
+        """Leave out the first molecule with two states or more: its levels are NaN with two."""
+        result = sidecar(smd_path, nstates=nstates, **options)
+        if nstates == 1:
+            return result
+        levels = result.model.idealized.copy()
+        if nstates == 2:
+            levels[0] = np.nan
+        model = dataclasses.replace(result.model, ran=result.model.ran[1:], idealized=levels)
+        return dataclasses.replace(result, model=model)
+
+    monkeypatch.setattr(service, "_runner", leave_out)
+    service.run(_request(path))
+    fits, known = _fits(path), {}
+    for name, count in (("all_vbconhmm_K1", 4), ("all_vbconhmm_K2", 3)):
+        states = fits[name].candidate.facts.states
+        assert states.n_molecules == count
+        # The values of one fit are not those of the other, also when earlier ones are known.
+        assert drawn.fitted_values(path, fits[name], known).size == states.n_frames
+    assert sorted(len(molecules) for molecules in known) == [3, 4]
+    with pytest.raises(ValueError, match="took 3 of 4 molecules, and does not say which"):
+        drawn.fitted_values(path, fits["all_vbconhmm_K3"])
+
+
 def test_the_figures_name_each_state_by_its_level(frozen, sidecar) -> None:  # noqa: F811
     path, _ = frozen
     service.run(_request(path, families=("vbconhmm", "kmeans_vbhmm")))
@@ -240,10 +269,11 @@ def test_the_figures_name_each_state_by_its_level(frozen, sidecar) -> None:  # n
     assert labels == [*drawn.state_texts(fit), "sum of the states"]
     assert "ELBO: -10" in ax.get_title() and NO_PARITY_EVIDENCE not in ax.get_title()
     never = fits["all_kmeans_vbhmm_K2"]
-    for brief in (False, True):
-        ax = drawn.new_figure().add_subplot()
-        drawn.draw_states(ax, never, drawn.fitted_values(path, never), brief=brief)
-        assert NO_PARITY_EVIDENCE in ax.get_title()
+    for values in (drawn.fitted_values(path, never), "the reason that there are none"):
+        for brief in (False, True):
+            ax = drawn.new_figure().add_subplot()
+            drawn.draw_states(ax, never, values, brief=brief)
+            assert NO_PARITY_EVIDENCE in ax.get_title()
 
     ax = drawn.new_figure().add_subplot()
     drawn.draw_scores(ax, [f for f in fits.values() if f.context == fit.context], shown=fit.name)
