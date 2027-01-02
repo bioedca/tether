@@ -71,7 +71,8 @@ act as in napari. The menu bar stays hidden at both levels: its actions carry sh
 
 **Surround.** napari draws the canvas around the image in its theme's colour, white in the light
 theme. The panel draws it in the Tether window colour of the active theme instead, so the movie
-sits on the window as the trace plots do.
+sits on the window as the trace plots do. With no movie the canvas is that colour alone: napari's
+welcome screen, with its logo and shortcuts, never shows (#2648).
 
 **Qt binding.** This module is the boundary with napari, so its one Qt import, the
 [`switcher`][tether.gui.movie_panel.NapariMoviePanel.switcher] combo box, comes from
@@ -240,6 +241,15 @@ def _hide_idle_marker(layer, marker) -> None:
     layer.events.highlight.connect(follow)
     layer.events.set_data.connect(follow)
     follow()
+
+
+def _hide_welcome_screen(qt_viewer) -> None:
+    """Keep napari's welcome screen out of ``qt_viewer``, so that a viewer with no layer is empty.
+
+    napari 0.5.6 shows that screen each time the last layer goes: its logo and shortcuts of its
+    own window, which do not do that in Tether (#2648).
+    """
+    qt_viewer.set_welcome_visible(False)
 
 
 def _to_rowcol(xy: np.ndarray) -> np.ndarray:
@@ -702,6 +712,7 @@ class NapariMoviePanel:
         # a click on the canvas still gives the canvas the focus.
         window.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         qt_viewer = self._qt_viewer
+        _hide_welcome_screen(qt_viewer)
         qt_viewer.dockConsole.hide()
         # The layer list's row of buttons holds napari's console button; the console stays out
         # of reach at both levels.
