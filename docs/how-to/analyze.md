@@ -461,6 +461,7 @@ A name such as `movie-dwell-time-survival` gives four files:
 
 The files hold the plot, the series, the colors and the limits that you see. Their size does not
 follow the window: a figure of one panel is 6.4 × 4.8 inches. A very long footer makes it higher.
+A `matplotlibrc` file on the computer changes neither the files nor the figure in the window.
 Each file has the [footer](#the-footer-of-the-figure) under the plot. The last line gives the kind
 of plot and the time.
 

@@ -86,7 +86,7 @@ from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
-from tether.gui import preferences, sample_data
+from tether.gui import preferences, sample_data, screens
 from tether.gui.curation import (
     CATEGORY_SLOTS,
     CURATION_SCOPE,
@@ -293,10 +293,6 @@ _LIST_ROWS = 2
 #: The least height of the Browser, in logical pixels (#2332). It has room for the whole molecule
 #: list, and for the whole trace of Factor review, the tab beside it (#2265).
 _LEAST_BROWSER = 240
-#: The room, in logical pixels, that the title bar and the borders of a window take beside its
-#: size (#2144). Qt knows them only once the window shows. Windows takes the most: 8 px on the
-#: left, on the right and at the bottom, and 31 px at the top.
-_FRAME_ROOM = (16, 40)
 #: How long, in ms after the first window shows, Tether waits to learn which screen it is on
 #: (#2290). Sway says it within 0.2 s; a user needs longer to move the window to another one.
 _FIRST_SCREEN_MS = 1000
@@ -7804,9 +7800,7 @@ class TetherShell:
     @staticmethod
     def _on_wayland() -> bool:
         """Whether the desktop, and not Tether, chooses the screen and the place of a window."""
-        from pyqtgraph.Qt import QtGui
-
-        return QtGui.QGuiApplication.platformName().startswith("wayland")
+        return screens.on_wayland()
 
     def _shown_screen(self) -> Any:
         """Return the screen that shows the window, or ``None``.
@@ -7820,7 +7814,7 @@ class TetherShell:
         """
         from pyqtgraph.Qt import QtGui
 
-        named = self._window.screen()
+        named = screens.screen_of(self._window)
         if named is None or not self._on_wayland():
             return named
         given = self._window.devicePixelRatioF()
@@ -7886,7 +7880,7 @@ class TetherShell:
         self._first_choice = None if self._window.isVisible() else (screen, size)
         if screen is None:
             return
-        spare = self._available_size() - size - QtCore.QSize(*_FRAME_ROOM)
+        spare = self._available_size() - size - QtCore.QSize(*screens.FRAME_ROOM)
         # `move` places the frame. A window larger than the screen starts at its top left.
         self._window.move(
             screen.availableGeometry().topLeft()
@@ -7935,7 +7929,7 @@ class TetherShell:
         share = QtCore.QSize(
             int(screen.width() * _FIRST_SCREEN_SHARE), int(screen.height() * _FIRST_SCREEN_SHARE)
         )
-        room = screen - QtCore.QSize(*_FRAME_ROOM)
+        room = screen - QtCore.QSize(*screens.FRAME_ROOM)
         return (
             share.boundedTo(QtCore.QSize(*_FIRST_SIZE_CAP))
             .expandedTo(self._first_need)

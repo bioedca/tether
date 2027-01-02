@@ -33,7 +33,7 @@ stdlib only (``re``, ``html.parser``, ``pathlib``), like ``tests/test_adr_index.
 ``test`` matrix. ``mkdocs.yml`` names the Markdown extensions in ``_EXTENSIONS`` (#186):
 ``toc`` with permalinks, ``tables``, ``admonition``, ``pymdownx.superfences``,
 ``pymdownx.tabbed``, ``attr_list`` and ``md_in_html``, the ``pymdownx`` ones from
-pymdown-extensions 13.1.2, which ``requirements-docs.txt`` pins too. A test below fails if
+pymdown-extensions 14.0.1, which ``requirements-docs.txt`` pins too. A test below fails if
 the two lists differ. What this module promises is narrower than "the renderer's verdict on
 any page". It promises this:
 
@@ -220,19 +220,19 @@ _MKDOCS_BUILTINS = ("toc", "tables", "fenced_code")
 # it against the renderer instead of trusting a description of it.
 
 _TAB = 4  # Markdown.tab_length
-# pymdownx.superfences.RE_NESTED_FENCE_START (13.1.2), matched after the line's prefix of `>`
+# pymdownx.superfences.RE_NESTED_FENCE_START (14.0.1), matched after the line's prefix of `>`
 # and spaces. superfences takes over the fence preprocessor that `fenced_code` registers, so
 # this, not `fenced_code`'s root-only rule, finds the site's fences (#186).
 _FENCE_START_RE = re.compile(
     r"""(?x)
-    (?P<fence>~{3,}|`{3,})
+    (?P<fence>~{3,}+|`{3,}+)
     (?:[ \t]*\.?(?P<lang>[\w#.+-]+)(?=[\t ]|$))?  # Language
     (?:
         [ \t]*(\{(?P<attrs>[^\n]*)\}) |  # Optional attributes or
         (?P<options>
             (?:
-                (?:[ \t]*[a-zA-Z][a-zA-Z0-9_]*(?:=(?P<quot>"|').*?(?P=quot))?)(?=[\t ]|$)  # Options
-            )+
+                (?:[ \t]*[a-zA-Z][a-zA-Z0-9_]*(?:=(?:"[^"]*"|'[^']*'))?)(?=[\t ]|$)  # Options
+            )++
         ) |
         (?P<unrecognized>
             (?:([ \t]*[^\s]+)(?=[\t ]|$))+
@@ -243,7 +243,7 @@ _FENCE_START_RE = re.compile(
 # pymdownx.superfences.PREFIX_CHARS: what may stand in front of a fence.
 _FENCE_PREFIX = frozenset("> \t")
 # admonition.AdmonitionProcessor.RE (3.11.4) and pymdownx.tabbed.TabbedProcessor.START
-# (13.1.2), each matched against one whole line rather than searched for in a block.
+# (14.0.1), each matched against one whole line rather than searched for in a block.
 _ADMONITION_RE = re.compile(r'!!! ?([\w\-]+(?: +[\w\-]+)*)(?: +"(.*?)")? *')
 _TABBED_RE = re.compile(r'={3}(\+|\+!|!\+|!)? +"(.*?)" *')
 # attr_list.AttrListTreeprocessor.BASE_RE and HEADER_RE (3.11.4).
@@ -516,7 +516,7 @@ def _raw_html_blocks(text: str) -> tuple[tuple[int, int], ...]:
 
 
 def _superfences(lines: list[str], problems: list[tuple[int, str]]) -> list[str]:
-    """``SuperFencesBlockPreprocessor.search_nested`` (13.1.2), copied: the fences, made inert.
+    """``SuperFencesBlockPreprocessor.search_nested`` (14.0.1), copied: the fences, made inert.
 
     A fence opens on any line whose prefix of ``>`` and spaces is followed by a fence that
     ``_FENCE_START_RE`` reads: at the root, in a blockquote, or indented, as in a list item or
@@ -2644,7 +2644,7 @@ def test_the_gap_rows_render_as_python_markdown_does() -> None:
 
 # --- one row per form the site's extensions add (#186) -----------------------------------
 # Each row is a page, the checker's verdict on it, and a piece of what Python-Markdown 3.11.4
-# and pymdown-extensions 13.1.2 render for it with the site's list (`_renderer`), permalinks
+# and pymdown-extensions 14.0.1 render for it with the site's list (`_renderer`), permalinks
 # left out. The verdict was read off that render, and
 # `test_the_extension_rows_render_as_python_markdown_does` keeps the piece true of the
 # installed renderer. A refusal is the loud outcome: the render shows what the model would
@@ -2904,7 +2904,7 @@ _PERMALINK_RE = re.compile(r'<a class="headerlink" href="#[^"]*" title="Permanen
 #: The renderer the model follows, and its extensions: `requirements-docs.txt` pins both for
 #: the docs build.
 _MARKDOWN_VERSION = "3.11.4"
-_PYMDOWN_VERSION = "13.1.2"
+_PYMDOWN_VERSION = "14.0.1"
 _FUZZ_SEED = 1013
 _FUZZ_PAGES = 4000
 #: The share of a heading's pieces that are emphasis markers (#1385).

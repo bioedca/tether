@@ -234,7 +234,7 @@ When the extraction ends, the **Extraction result** panel shows. Check four thin
    `Tags: none. The extraction applied no tag to the molecules.`
 
 The donor-side check never changes the data
-([how it works](../cli.md#get-donor-side-right-and-read-the-donor-side-check)).
+([how it works](../compatibility.md#getting-donor-side-backwards-raises-no-error-and-relabeling-afterwards-will-not-fix-it)).
 
 <!-- Screenshot: the Extraction result panel. -->
 

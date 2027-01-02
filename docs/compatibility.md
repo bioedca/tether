@@ -272,7 +272,10 @@ rotation or a flip.
 > It is worse than a mislabeling. Spot detection is **anchored on the donor half**. Tether
 > finds spots in the half that you called donor, and it colocalizes the other channel against
 > them. If you get it backwards, you anchor on the acceptor half, so the molecule *set* itself
-> is different. You cannot repair the project by swapping the column names afterwards. You also
+> is different. The crops, the registration map, the molecule keys and the tags also come from the
+> chosen split.
+>
+> So you cannot repair the project by swapping the column names afterwards. You also
 > cannot repair the efficiencies by taking `1 − E`.
 >
 > That is a clean mirror only for the uncorrected proximity ratio. Once leakage α and γ are
@@ -283,15 +286,25 @@ rotation or a flip.
 > steps up** at that instant. If the trace that you labeled "donor" steps *down* while the other
 > steps up, your halves are swapped.
 >
-> Tether makes this check for you after every extraction. It counts each molecule whose dyes
-> bleach one after the other, with a clear drop in one channel and a clear rise in the other.
-> It warns when at least 80 % of at least 15 such bleach events point to swapped halves.
-> `tether batch` lists those movies in its summary.
+> Then extract the movie again with the other value. If you gave `--donor-recipe` or
+> `--acceptor-recipe`, exchange the two.
 >
-> The check is advisory and cannot decide on every sample. With low FRET, no acceptor, short
-> movies or few molecules, it reports "not enough bleach events to check". Then the visual check
-> above is the one that remains. See
-> [the donor-side check](cli.md#get-donor-side-right-and-read-the-donor-side-check).
+> **The donor-side check.** Tether makes this check for you after every extraction
+> ([ADR-0070](adr/0070-advisory-check-for-swapped-donor-and-acceptor-halves.md)). When the
+> acceptor bleaches first, the acceptor drops to background and the donor *rises*. When the
+> donor bleaches first, both drop. A bleach event is a molecule whose dyes bleach one after the
+> other. It has a clear drop in one channel and a clear rise in the other at the first bleach.
+>
+> Tether warns when at least 80 % of at least 15 bleach events point to swapped halves.
+> `tether batch` lists those movies in its summary. The
+> [command-line reference](cli.md#get-donor-side-right-and-read-the-donor-side-check) gives the
+> lines that the check prints.
+>
+> **The check is advisory and cannot decide on every sample.** With fewer than 15 bleach events,
+> it reports "not enough bleach events to check the donor side". Expect that with low FRET
+> (below about E = 0.2), with no acceptor, with short movies and with most movies of fewer than
+> about 35 molecules. A verdict of "not a clear majority either way" means that the votes split.
+> In both cases, and whenever the result is important, look at the traces yourself as above.
 >
 > This is a correctness risk, not a preference. That is why this page states it: you read this
 > page before you install.

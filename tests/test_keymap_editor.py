@@ -19,6 +19,7 @@ import sys
 
 import pytest
 
+from tether.gui import screens
 from tether.gui.curation import Command, Keymap, KeymapError
 from tether.gui.curation import CurationAction as A
 
@@ -631,7 +632,7 @@ def test_the_key_fields_hint_is_whole_in_the_smallest_editor(launch, qapp) -> No
 
 @pytest.mark.gui
 @_needs_qt
-def test_a_sheet_moved_to_a_small_screen_stays_on_it(launch, qapp, monkeypatch) -> None:
+def test_a_sheet_opened_again_stays_on_the_screen_of_the_window(launch, qapp, monkeypatch) -> None:
     from types import SimpleNamespace
 
     from pyqtgraph.Qt import QtCore
@@ -640,10 +641,11 @@ def test_a_sheet_moved_to_a_small_screen_stays_on_it(launch, qapp, monkeypatch) 
     shell = launch()
     shell.set_section("analyze")
     dialog, table = _shortcut_dialog(shell, "sheet")
-    # The user moves the sheet to a second, smaller screen; the window stays on the first.
-    small = SimpleNamespace(availableSize=lambda: QtCore.QSize(700, 400))
-    monkeypatch.setattr(dialog, "screen", lambda: small, raising=False)
     dialog.close()
+    # The user moves the window to a second, smaller screen. Qt puts the sheet over it again.
+    small = SimpleNamespace(availableSize=lambda: QtCore.QSize(700, 400))
+    real = screens.screen_of
+    monkeypatch.setattr(screens, "screen_of", lambda w: small if w is shell.window else real(w))
     shell.set_section("curate")
     dialog, table = _shortcut_dialog(shell, "sheet")
     qapp.processEvents()
