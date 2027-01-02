@@ -634,7 +634,7 @@ class ModelSession:
 
     def _take_lock(self) -> bool:
         from tether.project.lock import LockedError  # noqa: PLC0415
-        from tether.project.model_artifact import model_writer  # noqa: PLC0415
+        from tether.project.model_artifact import ModelReadError, model_writer  # noqa: PLC0415
 
         if self._writer is not None:
             return True
@@ -648,6 +648,11 @@ class ModelSession:
             return False
         except OSError as exc:
             self.unavailable = self._take_failed = f"the model's lock cannot be taken: {exc}"
+            if isinstance(exc, ModelReadError):  # the lock was taken; it can still be there
+                self._unreleased = (self.path, exc.held)
+                self._forget_released_lock()
+                if self.release_pending and self not in self._waits_for:
+                    self._waits_for.append(self)  # the next take needs that release (#2737)
             return False
         self.unavailable = None
         return True
@@ -858,8 +863,10 @@ class ModelSession:
 
         When another session took the lock first, ``unavailable`` names it. When the file system
         fails, [`take_pending`][] is true and the next call tries again. Returns whether
-        ``unavailable`` changed. Does nothing for a session that waits for no release.
+        ``unavailable`` changed. Does nothing for a session that waits for no release. A lock
+        that this session itself left is released first (#2737).
         """
+        self._retry_release()
         if any(s._left_lock_on(self.path) for s in self._waits_for):
             return False
         before = self.unavailable
@@ -1033,7 +1040,7 @@ def load_chosen_model(
     if same and old is not None:
         old._hand_over_lock(new)
     elif writable and not new.owner:
-        new._waits_for = left
+        new._waits_for += left  # it can wait for its own release too (#2737)
         if any(s._left_lock_on(new.path) for s in left):
             new.unavailable = _OWN_LOCK_LEFT
     return new, None
