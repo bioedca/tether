@@ -62,13 +62,7 @@ _TITLES = {
 #: as ``(state, section, control)``. A section issue that declares a requirement for one
 #: removes its line. The list can get shorter, never longer: a new disabled control fails
 #: until it declares its requirement, and a line that no longer applies fails until it goes.
-_UNDECLARED: frozenset[tuple[str, str, str]] = frozenset(
-    {
-        # The seconds axis of the trace dock is on only for a trace with a frame interval (#941).
-        ("no project", "curate", "widget:Time axis in seconds"),
-        ("project open", "curate", "widget:Time axis in seconds"),
-    }
-)
+_UNDECLARED: frozenset[tuple[str, str, str]] = frozenset()
 
 
 def _words(control) -> str:
