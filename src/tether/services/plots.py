@@ -127,7 +127,7 @@ import importlib
 import inspect
 import math
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -1645,8 +1645,10 @@ def _fit_counts(
     model_name: str | None = None,
     *,
     include_rejected: bool,
-) -> list[tuple[int, list[str]]]:
-    """Return how many molecules each series has after curation, and the key of each with no fit.
+) -> list[tuple[int, list[tuple[str, str]]]]:
+    """Return how many molecules each series has after curation, and each of them with no fit.
+
+    Such a molecule is given by its ``molecule_id`` and its ``molecule_key``.
 
     The fit is that of ``model_name``, or of the series' own model.
     """
@@ -1656,17 +1658,18 @@ def _fit_counts(
     molecules = read_molecules(project)
     keep = curation_filter_mask(molecules, include_rejected=include_rejected)
     keys = [_text(k) for k in molecules["molecule_key"]]
+    ids = [_text(m) for m in molecules["molecule_id"]]
     counts = []
     for entry, wanted in zip(
         series, selected_keys(project, [entry.selection for entry in series]), strict=True
     ):
         fitted = _fitted_rows(project, str(_model_of(entry, model_name)), molecules)
         own = [
-            (key, has)
-            for key, kept, has in zip(keys, keep, fitted, strict=True)
+            ((molecule, key), has)
+            for molecule, key, kept, has in zip(ids, keys, keep, fitted, strict=True)
             if kept and (wanted is None or key in wanted)
         ]
-        counts.append((len(own), [key for key, has in own if not has]))
+        counts.append((len(own), [molecule for molecule, has in own if not has]))
     return counts
 
 
@@ -1718,7 +1721,8 @@ def _without_fit(
     """Count the molecules of each series that the one model of the plot does not hold (#2638).
 
     ``counted`` says that the histogram reads them. It leaves out each key of a stale fit, also for
-    a molecule with no fit that has the same key (`_overlay_keys`).
+    a molecule with no fit that has the same key (`_overlay_keys`). It counts no molecule without a
+    finite apparent E.
     """
     from tether.analysis.footer import SeriesWithoutFit  # noqa: PLC0415
     from tether.project.core import Project  # noqa: PLC0415
@@ -1727,9 +1731,39 @@ def _without_fit(
     counts = _fit_counts(project, series, model_name, include_rejected=include_rejected)
     out = []
     for entry, (n_molecules, lacking) in zip(series, counts, strict=True):
-        read = [key for key in lacking if counted and (entry.include_stale or key not in stale)]
-        out.append(SeriesWithoutFit(entry.label, model_name, n_molecules, len(lacking), len(read)))
+        read = {
+            molecule: key
+            for molecule, key in lacking
+            if counted and (entry.include_stale or key not in stale)
+        }
+        drawn = _with_finite_e(project, set(read.values()), include_rejected=include_rejected)
+        n_counted = len(drawn.intersection(read))
+        out.append(SeriesWithoutFit(entry.label, model_name, n_molecules, len(lacking), n_counted))
     return tuple(out)
+
+
+def _with_finite_e(
+    project: str | PathLike[str], keys: Collection[str], *, include_rejected: bool
+) -> set[str]:
+    """Return the ``molecule_id`` of each molecule of ``keys`` that has a finite apparent E.
+
+    The histogram under the model Gaussians counts only these. The traces are read as it reads them.
+    """
+    import numpy as np  # noqa: PLC0415
+
+    from tether.analysis._store import record_reads, windowed_channels  # noqa: PLC0415
+    from tether.fret.efficiency import apparent_fret  # noqa: PLC0415
+
+    if not keys:
+        return set()
+    quantity = str(_function_default(_OVERLAY, "intensity_quantity"))
+    with record_reads() as cohort:
+        traces = windowed_channels(project, sorted(keys), quantity, include_rejected)
+    return {
+        row.molecule_id
+        for row, (donor, acceptor) in zip(cohort.rows, traces, strict=True)
+        if np.isfinite(apparent_fret(donor, acceptor)).any()
+    }
 
 
 def _empty_layers(

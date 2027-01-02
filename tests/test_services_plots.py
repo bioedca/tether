@@ -422,6 +422,41 @@ def test_a_molecule_with_no_fit_and_the_key_of_a_stale_fit_is_not_said_to_be_cou
     assert f"The histogram {said}." in outcome.footer
 
 
+@pytest.mark.parametrize("unusable", [1, 4])
+def test_a_molecule_with_no_fit_and_no_finite_e_is_not_said_to_be_counted(
+    tmp_path, unusable
+) -> None:
+    import h5py
+
+    from _analysis_store import build_store_with_model
+
+    states = np.array([[(j // (5 + i)) % 2 for j in range(60)] for i in range(6)])
+    project, _keys = build_store_with_model(
+        tmp_path, states, np.array([0.2, 0.8]), fitted=2, model_name=MODEL
+    )
+    with h5py.File(project.path, "r+") as f:  # the last molecules have no signal at all
+        for layer in ("donor_corrected", "acceptor_corrected"):
+            f["traces"][layer][6 - unusable :] = 0.0
+    outcome = compose_plot(
+        project.path,
+        OVERLAY,
+        [PlotSeries("a")],
+        model_name=MODEL,
+        settings={"only_fitted": False},
+    )
+    assert outcome.drawn, outcome.missing
+    (record,) = outcome.export_parameters()["series"]
+    histogram = outcome.results[0][1][0]
+    assert histogram.n_molecules == 6 - unusable
+    assert record["without_fit_included"] == histogram.n_molecules - 2
+    assert record["without_fit_excluded"] == unusable
+    said = "counts 3 of them" if unusable == 1 else "leaves them out"
+    assert f"4 of its 6 molecule(s) have no fit in the model {MODEL!r}. The histogram {said}" in (
+        outcome.warnings[0]
+    )
+    assert f"The histogram {said}." in outcome.footer
+
+
 def test_the_curve_is_named_a_stored_fit_when_each_molecule_of_the_layer_is_in_it(
     modelled,
 ) -> None:

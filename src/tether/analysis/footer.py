@@ -213,7 +213,7 @@ class SeriesWithoutFit:
         How many of them have no fit in the model.
     n_counted
         How many of those the histogram counts all the same. A molecule whose key a stale fit leaves
-        out is not one of them.
+        out is not one of them, and neither is a molecule with no finite apparent E.
     """
 
     label: str
