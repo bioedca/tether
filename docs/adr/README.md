@@ -236,6 +236,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0181](0181-a-model-scan-is-one-job-for-each-fit-and-its-candidates-are-stored-apart-from-the-models.md) | A model scan is one job for each fit, and its candidates are stored apart from the models | accepted | §7.4 (model scan), §11.2 (model scan settings) |
 | [0182](0182-a-ranker-seed-waits-in-the-project-until-a-saved-model-records-it.md) | A ranker seed waits in the project until a saved model records it | accepted | §7.5 (cross-condition seed), §5 (data model) |
 | [0184](0184-the-demo-videos-are-recorded-from-merged-scripts-on-the-maintainer-s-machines.md) | The demo videos are recorded from merged scripts on the maintainer's machines | accepted | §4.1 (technology stack, the pinned docs toolchain), §12.7 (the docs deploy) |
+| [0187](0187-tether-has-its-own-loop-for-the-hierarchical-hmm.md) | Tether has its own loop for the hierarchical HMM, with one chance of leaving for each mode | accepted | §7.4 (FR-IDEALIZE), §8 NFR-VALID |
 
 <!-- gen:adr-index end -->
 

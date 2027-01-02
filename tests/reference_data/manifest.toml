@@ -2896,3 +2896,17 @@ tier = "git"
 extract_of = ["mash-fret-1chan1exc-sira"]
 extract_script = "scripts/make_sira_reference.py"
 citation = "Hadzic MCAS (RNA-FRETools). MASH-FRET: test data of its trace-processing routine. GitHub RNA-FRETools/MASH-FRET, commit 2877992 (2026-11-09)"
+
+# The simulated set of the hierarchical HMM, drawn once by Tether (ADR-0187). Its truth, seed and
+# NumPy version are in the file. tests/_hierarchical_hmm_reference.py writes it.
+
+[[dataset]]
+id = "hierarchical-hmm-simulated"
+source = "accession:github:bioedca/tether#2722"
+record_url = "https://github.com/bioedca/tether/issues/2722"
+license = "GPL-3.0-or-later"
+file = "tests/reference_data/hierarchical_hmm_simulated.json"
+size = 176914
+sha256 = "04681e0e5c5f3858c7a97e3cac88b3ff4a2668240cb40df8dcaa33839b8d2527"
+tier = "git"
+citation = "The Tether Authors. Traces drawn from a hierarchical HMM with known parameters. GitHub bioedca/tether, issue 2722 (2027-01-02)"

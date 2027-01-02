@@ -10,6 +10,7 @@ checked on a small set of another seed, which is fast.
 from __future__ import annotations
 
 import ast
+import json
 import sys
 from pathlib import Path
 
@@ -23,6 +24,8 @@ from tether.idealize import _hierarchical_hmm as hhmm
 
 PRIOR = {"prior_beta": 0.25, "prior_a": 2.5, "prior_b": 0.01, "prior_count": 1.0}
 SETTINGS = PRIOR | {"restarts": 5, "tolerance": 1e-8, "max_iterations": 1000}
+# Found with a least-squares search for a matrix of the same form; the test checks what it gives.
+MIX = (0.003962578853015215, -0.004492101935503156, 0.025527893623050642, -0.02293836548122065)
 DIRICHLET = ("inside", "leave", "change", "enter", "start")
 
 
@@ -40,6 +43,15 @@ def _density(x, means, widths):
     return norm.logpdf(x[:, None], means, widths)
 
 
+def test_the_committed_set_is_the_draw_of_its_seed():
+    record = json.loads(reference.SIMULATED.read_text(encoding="utf-8"))
+    assert record["truth"] == reference.TRUTH and record["seed"] == reference.SEED
+    committed = reference.load_simulated()
+    assert [trace.size for trace in committed] == reference.LENGTHS
+    for drawn, stored in zip(reference.simulate(), committed, strict=True):
+        np.testing.assert_array_equal(drawn, stored)
+
+
 def test_the_second_calculation_is_the_sum_over_all_paths():
     rng = np.random.default_rng(1)
     means, widths, first, matrix = _draw(rng)
@@ -52,8 +64,34 @@ def test_the_second_calculation_is_the_sum_over_all_paths():
     assert reference.log_likelihood(traces, *sets)[0] == pytest.approx(expected, rel=1e-12)
 
 
+def test_traces_cannot_fix_a_chance_of_leaving_for_each_level():
+    """Why the model has one chance for each mode: another matrix gives the same likelihood."""
+    chances = (reference.TRUTH[name] for name in ("switch", "leave", "enter", "start"))
+    matrix = reference.four_state(*chances)[1]
+
+    # A change of basis inside each level (Kienker 1989): states 0 and 2 are low, 1 and 3 high.
+    mix = np.eye(4)
+    for state, number in enumerate(MIX):
+        mix[state, state] -= number
+        mix[state, (state + 2) % 4] += number
+    basis = np.linalg.inv(mix)
+    found = mix @ matrix @ basis
+    assert np.all(found > 0)
+    # Both blocks between the modes still have rank 1, as the model asks.
+    dets = [np.linalg.det(found[:2, 2:]), np.linalg.det(found[2:, :2])]
+    np.testing.assert_allclose(dets, 0.0, atol=1e-14)
+    leaves = found[2:, :2].sum(axis=1)
+    assert leaves[0] > 100 * leaves[1]  # the true chances are equal
+    shares = hhmm.long_run_shares(matrix)
+    first, matrices = np.array([shares, shares @ basis]), np.array([matrix, found])
+    traces = reference.simulate(lengths=[2000], seed=99)
+    means, widths = (np.array([reference.TRUTH[name]] * 2) for name in ("means", "widths"))
+    same = reference.log_likelihood(traces, means, widths, np.log(first), np.log(matrices))
+    assert same[0] == pytest.approx(same[1], rel=1e-9)
+
+
 def test_the_likelihood_of_the_loop_agrees_with_the_second_calculation():
-    traces = reference.simulate()
+    traces = reference.load_simulated()
     x, offsets = hhmm.join_traces(traces)
     rng = np.random.default_rng(2701)
     sets = [_draw(rng) for _ in range(10)]
@@ -247,6 +285,49 @@ def _check_fit(fit, traces):
 def test_a_fit_counts_each_frame_once_and_keeps_one_prior(small, small_fit):
     _check_fit(small_fit, small)
     assert small_fit.converged
+
+
+@pytest.fixture(scope="module")
+def record():
+    """The fit of the set of record, and a row for each number: true, fit, error, distance."""
+    traces = reference.load_simulated()
+    fit = hhmm.fit_hierarchical_hmm(traces, seed=1, **SETTINGS)
+    _check_fit(fit, traces)
+    found, true = reference.answers(fit.means, fit.widths, fit.transition), reference.true_answers()
+    errors = reference.standard_errors(traces)
+    return fit, np.column_stack([true, found, errors, (found - true) / errors])
+
+
+def test_the_fit_of_the_simulated_set_gives_the_known_answers(record):
+    """The set of record: 24 numbers, each within 4 standard errors. Both limits are of #2722."""
+    fit, rows = record
+    assert fit.converged
+    np.testing.assert_allclose(fit.populations, rows[-4:, 1], rtol=0, atol=1e-9)
+    assert rows.shape == (24, 4) and np.all(np.abs(rows[:, 3]) < 4.0), rows[:, 3].round(2)
+
+
+def test_the_validation_page_has_the_numbers_of_the_fit(record):
+    page = (Path(__file__).resolve().parents[1] / "docs/validation.md").read_text(encoding="utf-8")
+    section = page.split("### Hierarchical HMM: simulated data")[1]
+    table = section.split("|---|\n")[1].split("\n\n")[0]
+    shown = np.array([[float(v) for v in line.split("|")[2:8]] for line in table.splitlines()])
+    fit, rows = record
+    assert np.all(np.abs(shown[:, :4] - rows) < [0.51e-4, 0.51e-4, 0.51e-4, 0.0051])
+
+    # The width of the fit's posterior: 5,000 draws give it to about 1 percent.
+    q, rng = fit.posterior, np.random.default_rng(0)
+
+    def draw(counts):
+        gamma = rng.gamma(counts)
+        return gamma / gamma.sum(axis=-1, keepdims=True)
+
+    draws = []
+    for _ in range(5000):
+        precision = rng.gamma(q.a) / q.b
+        means = rng.normal(q.mean, (q.beta * precision) ** -0.5)
+        matrix = hhmm._flatten(*map(draw, q[4:]))[1]
+        draws.append([*means, *precision**-0.5, *matrix.ravel(), *hhmm.long_run_shares(matrix)])
+    np.testing.assert_allclose(shown[:, 4], np.std(draws, axis=0) / rows[:, 2], rtol=0.06)
 
 
 def test_one_seed_gives_one_fit(small, small_fit):

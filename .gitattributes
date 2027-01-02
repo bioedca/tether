@@ -62,6 +62,8 @@ tests/fixtures/ha_sam_sah/** -text
 tests/fixtures/weninger_hairpin/** -text
 # The detection images Deep-LASI's findPart is run on (#924): the run records their SHA-256.
 tests/fixtures/deep_lasi_findpart_images/** -text
+# The simulated set of the hierarchical HMM (#2773, ADR-0187): its SHA-256 is in the manifest.
+tests/reference_data/hierarchical_hmm_simulated.json -text
 
 # --- Git-LFS: the LARGE-fixture / benchmark tier only (PRD §8 NFR-FIXTURES) ---
 # The ≈0.9 GB UCKOPSB movie, kinSoftChallenge assets, and large *.hdf5 benchmarks
