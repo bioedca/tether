@@ -42,6 +42,9 @@ __all__ = ["draw_intervals"]
 
 _BAND = {"alpha": 0.25, "linewidth": 0}
 _REPLICATE = {"lw": 0.6, "alpha": 0.6}
+#: Attribute of a drawn mark, ``"band"`` or ``"replicate"``: the preview of the Analyze page
+#: draws both less transparent in a dark theme (ADR-0174). No exported file holds it.
+_MARK_ATTR = "_tether_interval_mark"
 #: Figure attribute with the sentences about the intervals that are drawn, as its footer has them.
 _SAID_ATTR = "_tether_footer_intervals"
 
@@ -164,10 +167,10 @@ def _draw_series(
     else:
         edges = result.bin_edges if isinstance(result, Histogram1D) else result.edges
         for values in main.replicate_values:
-            ax.stairs(np.nan_to_num(values), edges, color=color, **_REPLICATE)
+            _mark(ax.stairs(np.nan_to_num(values), edges, color=color, **_REPLICATE), "replicate")
         if main.low is not None and main.high is not None:
             low, high = (np.append(v, v[-1]) for v in (main.low, main.high))
-            ax.fill_between(edges, low, high, step="post", color=color, **_BAND)
+            _mark(ax.fill_between(edges, low, high, step="post", color=color, **_BAND), "band")
     share, mean = by.get("state share"), by.get("state mean E")
     if share is not None and mean is not None and share.drawn:
         lines += [
@@ -178,6 +181,11 @@ def _draw_series(
             for i in _each(share)
         ]
     return lines
+
+
+def _mark(artist: Any, kind: str) -> None:
+    """Say which mark ``artist`` is, for a draw in the colors of a dark theme."""
+    setattr(artist, _MARK_ATTR, kind)
 
 
 def _each(interval: ReplicateInterval) -> range:
@@ -208,10 +216,13 @@ def _draw_survival(
     tau = np.asarray(analysis.tau, dtype="float64")
     limits = ax.get_ylim()  # an interval that reaches 0 must not stretch a logarithmic axis
     for values in interval.replicate_values:
-        ax.plot(tau, np.where(values > 0, values, np.nan), color=color, ls="-", **_REPLICATE)
+        shown = np.where(values > 0, values, np.nan)
+        (line,) = ax.plot(tau, shown, color=color, ls="-", **_REPLICATE)
+        _mark(line, "replicate")
     if interval.low is not None:
         low = np.maximum(interval.low, limits[0])
-        ax.fill_between(tau, low, np.maximum(interval.high, limits[0]), color=color, **_BAND)
+        high = np.maximum(interval.high, limits[0])
+        _mark(ax.fill_between(tau, low, high, color=color, **_BAND), "band")
     ax.set_ylim(limits)
 
 
