@@ -94,10 +94,12 @@ default of the primitive below them. Three fields are `None` sentinels. `detecti
 `min_separation` defer to the faithful default of each detection mode, in the table below.
 `channel_layout` stands for the side-by-side split that `donor_side` describes.
 
-Tether serializes all nineteen fields verbatim into the `profile_json` attribute of
-`/settings/extraction`. It does so on the **first** extraction into a project. A later movie that
-you append to the same project leaves that record untouched. Tether checks the aperture and
-integration parameters of the later movie against the record, and does not record them again.
+Tether serializes all nineteen fields verbatim into a record for each movie, in
+`/settings/extraction/movies`. The **first** extraction into a project also writes them into the
+`profile_json` attribute of `/settings/extraction`. A later movie that you append to the same project
+leaves that attribute untouched. In the tables and the warnings below, `/settings/extraction` stands
+for both places. [Recording parameters in a methods section](#recording-parameters-in-a-methods-section)
+says which one to read.
 
 > **Check which half of the frame is the donor before you extract**, because
 > [a wrong `donor_side` raises no error](../compatibility.md#getting-donor-side-backwards-raises-no-error-and-relabeling-afterwards-will-not-fix-it).
@@ -1087,10 +1089,11 @@ direction of change CI catches, and which direction it does not catch.
 If you ran everything at the defaults, this page describes your run, and you can cite it. If you
 changed a value, what you can recover afterwards depends on the stage:
 
-- **Extraction and registration.** These are fully recoverable for the one-movie project that
-  `tether extract` and `tether batch` make. Read `/settings/extraction`. The aperture and
-  integration parameters are attributes. The `profile_json` attribute holds every field of
-  `ExtractOptions` as it was applied. There are three exceptions:
+- **Extraction and registration.** These are fully recoverable for each movie. Read the record of
+  the movie in `/settings/extraction/movies`. It holds every field of `ExtractOptions` as it was
+  applied ([what the project records](../reproducibility.md#each-pipeline-stage-under-settings)).
+  The aperture and integration parameters are also attributes of `/settings/extraction`. There are
+  three exceptions:
     - The two Deep-LASI legacy-import paths, `reconstruct_project` and
       `import_analysis_only_project`, never had an `ExtractOptions`. They are the two legs that
       the Deep-LASI wizard of the GUI drives. A reconstruction writes the group. But its five
@@ -1099,20 +1102,21 @@ changed a value, what you can recover afterwards depends on the stage:
       `profile_json` holds a short provenance dict.
     - An analysis-only import (a coordinate-less SMD or `.txt`, with no movie) writes no
       `/settings/extraction` group at all.
-    - The *first* extraction into a project stamps the group, and Tether never writes it again. It
-      checks a later movie for consistency only on `window`, `disk_radius`, `ring_inner`,
-      `ring_outer` and `bg_window`. You can append several movies into one project from Python
-      (`write_extraction`), but no CLI or GUI command does this. `/settings/extraction` then
-      describes the first movie only. A later movie's `detection_mode`, `prealign`, `pair_tol`,
-      `rms_gate` or `coloc_distance` is neither rejected nor recorded, so you must state those
-      values yourself.
+    - An older project can have no `/settings/extraction/movies`. Then the `profile_json` attribute of
+      `/settings/extraction` describes the first movie only. State the settings of each later movie
+      yourself.
+- **Several movies in one project.** You append a movie with **Add to the open project** or the
+  queue in **Prepare**, with `tether batch --into` or with `tether import --into`. Tether refuses a
+  later movie whose `window`, `disk_radius`, `ring_inner`, `ring_outer` or `bg_window` differs from
+  the first one. The other settings can differ from movie to movie, for example `detection_mode`,
+  `prealign`, `pair_tol`, `rms_gate` or `coloc_distance`. So read them for each movie.
 - **Batch policy.** This is recoverable from `/settings/batch`. Tether does not record the sidecar
-  supervision settings (timeout and restarts). Without `--profile` or `--colocalization`, the
-  `/settings/extraction` of a batch run holds the shipped `ExtractOptions` defaults. A run driven
-  from Python with an explicit `extract_options` is an exception. A run with `--tdat` is another,
-  because `--tdat` replaces the detection mode and threshold for every movie in the run. A `--tdat`
-  run is still fully recoverable. `/settings/extraction` holds the values that were applied, and
-  names the file that they came from in `tdat_source`.
+  supervision settings (timeout and restarts). Without `--profile`, `--colocalization` or a layout
+  option, the record of each movie that the run extracts holds the shipped `ExtractOptions`
+  defaults. A run driven from Python with an explicit `extract_options` is an exception. A run with
+  `--tdat` is another, because `--tdat` replaces the detection mode and threshold for every movie in
+  the run. A `--tdat` run is still fully recoverable. The record of each movie holds the values that
+  were applied, and names the file that they came from in `tdat_source`.
 - **Corrections.** These are fully recoverable. `/settings/leakage` and `/settings/gamma` record
   the estimator window, ceiling and qualifying-count thresholds that were used. They also record
   the resulting factor, and how many molecules qualified. `/settings/correction` records any
