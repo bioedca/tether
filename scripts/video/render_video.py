@@ -383,6 +383,7 @@ def render(markup: str, scheme: str, folder: Path) -> Path:
         command = ["node", str(program), "render", str(work), "--output", str(output)]
         command += ["--fps", str(FPS), "--crf", "12", "--video-frame-format", "png"]
         command += ["--workers", "2", "--strict", "--no-best-effort", "--quiet"]
+        command += ["--frames-cache-dir", "off"]  # Leave no picture of a recording behind.
         place = {"HYPERFRAMES_CACHE_DIR": str(CACHE), "HYPERFRAMES_BROWSER_PATH": browser()}
         # A render stops with this process, and not when the shell that started it ends.
         place["HYPERFRAMES_RENDER_OWNER_PID"] = str(os.getpid())

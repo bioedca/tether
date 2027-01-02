@@ -204,6 +204,7 @@ def test_one_exact_version_of_hyperframes_is_pinned_and_renders_quietly(monkeypa
     render_video.render("<html></html>", "light", tmp_path)
     ((command, options),) = calls
     assert command[:3] == ["node", "hyperframes.mjs", "render"]
+    assert command[command.index("--frames-cache-dir") + 1] == "off"
     assert options["check"] and options["env"]["HYPERFRAMES_NO_TELEMETRY"] == "1"
     assert options["env"]["HYPERFRAMES_NO_UPDATE_CHECK"] == "1"
     assert [path.name for path in tmp_path.iterdir()] == ["recording-light.mp4"]
