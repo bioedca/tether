@@ -850,6 +850,9 @@ def _wrapped_height(figure: Figure) -> float:
 #: Figure attribute with the texts that the preview can put under the plot (#2641).
 _UNDER_ATTR = "_tether_under_the_plot"
 
+#: Figure attribute with the panels that the preview can put in fewer columns (#2641).
+_DENSITY_ATTR = "_tether_density_panels"
+
 #: Figure attribute with what `_measure_panels` found.
 _PANELS_ATTR = "_tether_panel_room"
 
@@ -894,6 +897,7 @@ class _UnderThePlot:
         self.texts = [text for text in ax.texts if type(text) is Annotation]
         self.out = False
         self._place = self.legend._loc_real, self.legend.borderaxespad
+        self._anchor = self.legend._bbox_to_anchor  # one layer alone has it under the rate
         self._columns = self.legend._legend_handle_box.get_children()
         self._places = [(t.xyann, t.anncoords, t.get_ha(), t.get_va()) for t in self.texts]
 
@@ -912,7 +916,7 @@ class _UnderThePlot:
         loc, pad = self._place
         self.legend.set_loc("lower left" if out else loc)
         self.legend.borderaxespad = 0 if out else pad
-        self.legend.set_bbox_to_anchor(None)
+        self.legend._bbox_to_anchor = None if out else self._anchor
         self.legend._legend_handle_box._children = self._columns
         if out:
             room = self.ax.figure.bbox.width * (1 - 2 * _FOOTER_MARGIN)
@@ -978,11 +982,6 @@ def _covers(box: Any, line: Any) -> bool:
         return bool(path.intersects_bbox(box, filled=False))
     size = line.get_markersize() / 2 * line.get_figure(root=True).dpi / 72
     return bool(box.padded(size).count_contains(path.vertices))
-
-
-def _equal_panels(figure: Figure) -> list[Any]:
-    """Return the panels of ``figure`` whose two axes have one scale, as a heatmap has."""
-    return [ax for ax in figure.axes if ax.get_subplotspec() and ax.get_aspect() != "auto"]
 
 
 def _stack_panels(figure: Figure, panels: list[Any], columns: int) -> None:
@@ -1055,24 +1054,31 @@ def _measure_panels(figure: Figure, panels: list[Any], columns: int) -> tuple[fl
 def _fit_panels(figure: Figure, panels: list[Any]) -> float:
     """Choose the columns of ``panels`` for the width of ``figure``, and return their height.
 
-    A panel is at least `_LEAST_PANEL` high, or as high as it is wide where the figure has less
-    room than that for one column.
+    A panel is at least `_LEAST_PANEL` high and wide, or as large as the width of the figure lets
+    it be in one column. Its two axes have one scale, so its shape is that of their limits. A panel
+    that is much higher than wide takes two times that height, and is narrower.
     """
     _, most = _panel_shape(len(panels))
     least, height = _LEAST_PANEL * figure.dpi, 0.0
+    (left, right), (low, high) = panels[0].get_xlim(), panels[0].get_ylim()
+    shape = abs((high - low) / (right - left))  # the height of a panel for its width
+    wanted = least * max(1, 1 / shape)
     for columns in range(most, 0, -1):
         _stack_panels(figure, panels, columns)
         beside, around, row = _measure_panels(figure, panels, columns)
         width = (figure.bbox.width - beside) / columns
         rows = math.ceil(len(panels) / columns)
-        height = around + rows * max(min(width, least), row)
-        if width >= least:
+        height = around + rows * max(min(min(width, wanted) * shape, 2 * least), row)
+        if width >= wanted:
             break
     return height
 
 
-def _prepare_preview(figure: Figure) -> None:
+def _prepare_preview(figure: Figure, *, legend: bool, density: bool) -> None:
     """Make ``figure``, which only a window shows, ready for `_preview_height`.
+
+    With ``legend``, the legend and the texts of the first axes can go under the plot. With
+    ``density``, the panels can take fewer columns.
 
     The writing inside the axes takes no part in the layout. In a narrow window it is wider than
     the axes, and the layout then made the axes narrower to give it room, and again at each draw
@@ -1082,10 +1088,12 @@ def _prepare_preview(figure: Figure) -> None:
         for writing in (*ax.texts, ax.get_legend()):
             if writing is not None:
                 writing.set_in_layout(False)
-    with_legend = next((ax for ax in figure.axes if ax.get_legend() is not None), None)
-    if with_legend is not None:
-        setattr(figure, _UNDER_ATTR, _UnderThePlot(with_legend))
+    if legend:
+        setattr(figure, _UNDER_ATTR, _UnderThePlot(figure.axes[0]))
         _use_own_layout(figure)
+    if density:
+        panels = [ax for ax in figure.axes if ax.get_subplotspec()]  # the color bar has none
+        setattr(figure, _DENSITY_ATTR, panels)
 
 
 def _preview_height(figure: Figure, plot: float) -> float:
@@ -1094,7 +1102,7 @@ def _preview_height(figure: Figure, plot: float) -> float:
     It gives the plot ``plot`` pixels, and its texts what they need under it. That is the same
     whether they are there or inside the axes now, so the height never changes back and forth.
     """
-    panels = _equal_panels(figure)
+    panels = getattr(figure, _DENSITY_ATTR, None)
     if panels:
         plot = max(plot, _fit_panels(figure, panels))
     ratios = figure.axes[0].get_gridspec().get_height_ratios()
@@ -1121,13 +1129,12 @@ def _place_preview_texts(figure: Figure) -> None:
         under.put(False)
         figure.get_layout_engine().execute(figure)  # type: ignore[union-attr]
         under.put(not under.has_room())
-    elif _equal_panels(figure):
+    elif hasattr(figure, _DENSITY_ATTR):
         # A layout starts from the last one. From that of a wide window, the labels of a small one
         # leave the figure, so each size starts from the grid. The draw lays the panels out again:
         # after one layout, a label still touches a title.
-        for ax in figure.axes:
-            if ax.get_subplotspec():
-                ax._set_position(ax.get_subplotspec().get_position(figure))
+        for ax in getattr(figure, _DENSITY_ATTR):
+            ax._set_position(ax.get_subplotspec().get_position(figure))
         figure.get_layout_engine().execute(figure)  # type: ignore[union-attr]
     for axis in (axis for ax in figure.axes for axis in (ax.xaxis, ax.yaxis)):
         for ticks in (axis.majorTicks, axis.minorTicks):

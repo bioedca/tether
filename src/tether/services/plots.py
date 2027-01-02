@@ -2197,13 +2197,20 @@ def footer_height(figure: Figure) -> float:
         return float(export._footer_height(figure) + export._wrapped_height(figure))
 
 
-def prepare_preview(figure: Figure) -> None:
+def prepare_preview(figure: Figure, plot_id: str) -> None:
     """Make a figure of [`compose_plot`][] ready for a window that can be small (#2641).
 
-    Call it once, before the first draw, on a figure that no export reads afterwards.
+    Call it once, before the first draw, on a figure that no export reads afterwards. In a small
+    window, the legend and the texts of a dwell-time survival plot can go under it, and the panels
+    of a transition-density plot can take fewer columns. Any other plot ``plot_id`` keeps the
+    layout that an export has.
     """
     with matplotlib_defaults():
-        _plot_export()._prepare_preview(figure)
+        _plot_export()._prepare_preview(
+            figure,
+            legend=plot_id == "population_dwell_times",
+            density=plot_id == "population_transition_density",
+        )
 
 
 def preview_height(figure: Figure, plot: float) -> float:
@@ -2212,7 +2219,7 @@ def preview_height(figure: Figure, plot: float) -> float:
     ``plot`` is the height for the plot itself. The footer, the lines under a title, and the
     legend and the texts that can go under the plot come on top of it. The panels of a
     transition-density plot take fewer columns in a narrow figure. Each is then at least 1.2
-    inches high (120 pixels at 100 dpi), or as high as it is wide where one column has less room.
+    inches high (120 pixels at 100 dpi), or as high as the width lets it be in one column.
     """
     with matplotlib_defaults():
         return float(_plot_export()._preview_height(figure, plot))

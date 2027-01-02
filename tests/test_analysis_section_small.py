@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The figure of Analyze in a small window (#2641).
 
-The legend and the texts inside the axes go under the plot where they have no room, the panels of
-a transition-density plot take fewer columns, and no name of a model makes the page wider. All of
-this is the preview alone: an exported figure does not change.
+The legend and the texts of a dwell-time plot go under it where they have no room in the axes, the
+panels of a transition-density plot take fewer columns, and no name of a model makes the page
+wider. All of this is the preview alone: an exported figure and the other plots do not change.
 """
 
 from __future__ import annotations
@@ -172,10 +172,59 @@ def test_four_layers_at_1000_by_900_are_readable(show, names) -> None:
     assert all(entries[k].x0 == entries[k + 1].x0 for k in range(0, 8, 2))  # a layer in one
 
 
-def test_the_histogram_of_four_layers_has_its_legend_under_it_too(show) -> None:
-    figure = show(HISTOGRAM, SHORT).figure
-    box = figure.axes[0].get_legend().get_window_extent()
-    assert box.x0 >= 0 and box.x1 <= figure.bbox.width and not box.overlaps(figure.axes[0].bbox)
+@pytest.mark.parametrize(
+    "plot_id",
+    [
+        "population_apparent_e_histogram",
+        "per_condition_apparent_e_histograms",
+        "population_fret_cloud_alpha_shape",
+        "population_successive_frame_cloud",
+        HISTOGRAM,
+    ],
+)
+def test_any_other_plot_keeps_the_layout_of_an_export(store, plot_id) -> None:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    from tether.services.plots import footer_height, place_preview_texts, prepare_preview
+    from tether.services.plots import preview_height as least_height
+
+    def places(preview):
+        figure = compose_plot(store[0], plot_id, _layers(store, SHORT), model_name=MODEL).figure
+        FigureCanvasAgg(figure)
+        for axes in figure.axes:
+            for writing in (*axes.texts, axes.get_legend()):
+                if writing is not None:
+                    writing.set_in_layout(False)
+        figure.set_size_inches(2.9, 5)
+        if preview:
+            prepare_preview(figure, plot_id)
+            assert least_height(figure, 200) == 200 + footer_height(figure)
+            place_preview_texts(figure)
+        with matplotlib_defaults():
+            figure.canvas.draw()
+            legends = [ax.get_legend() for ax in figure.axes if ax.get_legend() is not None]
+            texts = [text for axes in figure.axes for text in axes.texts]
+            return [a.get_window_extent().extents for a in (*figure.axes, *legends, *texts)]
+
+    assert np.array(places(True)) == pytest.approx(np.array(places(False)), abs=0.5)
+
+
+def test_the_legend_of_one_layer_goes_back_to_its_place_under_the_rate(store) -> None:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    from tether.services.plots import place_preview_texts, prepare_preview, preview_height
+
+    figure = compose_plot(store[0], DWELL, _layers(store, ["WT"]), model_name=MODEL).figure
+    FigureCanvasAgg(figure)
+    axes, legend = figure.axes[0], figure.axes[0].get_legend()
+    axes.texts[0].remove()  # the rate, which a curve with no fit does not have
+    figure.set_size_inches(9, 7)
+    prepare_preview(figure, DWELL)
+    preview_height(figure, 200)
+    place_preview_texts(figure)
+    figure.canvas.draw()
+    box = axes.transAxes.inverted().transform_bbox(legend.get_window_extent())
+    assert box.y0 > 0.5 and box.y1 < 0.93  # as `_name_and_color` places it
 
 
 def test_the_legend_goes_back_into_a_plot_with_room(show) -> None:
@@ -243,6 +292,31 @@ def test_the_density_panels_take_their_columns_again_in_a_wide_page(show, store)
     for mine, other in zip(figure.axes, plain.axes, strict=True):
         assert mine.get_position().extents == pytest.approx(other.get_position().extents, abs=0.01)
         assert mine.get_tightbbox().extents == pytest.approx(other.get_tightbbox().extents, abs=6)
+
+
+@pytest.mark.parametrize(("limits", "shape"), [((0.4, 0.6), 0.2 / 1.5), ((-4.0, 5.0), 6.0)])
+def test_density_panels_with_limits_of_their_own_are_as_high_as_they_can_be(
+    store, limits, shape
+) -> None:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    from tether.services.plots import place_preview_texts, prepare_preview, preview_height
+
+    figure = compose_plot(
+        store[0], TDP, _layers(store, SHORT), model_name=MODEL, settings={"y_range": limits}
+    ).figure
+    FigureCanvasAgg(figure)
+    figure.set_size_inches(6.3, 4)
+    prepare_preview(figure, TDP)
+    figure.set_size_inches(6.3, max(preview_height(figure, 200), 400) / 100)
+    place_preview_texts(figure)
+    figure.canvas.draw()
+    panel = figure.axes[0].bbox
+    assert panel.height / panel.width == pytest.approx(shape, rel=0.02)
+    if shape < 1:  # a wide panel is low, so it gets the whole width
+        assert figure.axes[0].get_gridspec().ncols == 1 and panel.width > 400
+    else:  # and a high one does not make the page as high as its limits ask
+        assert 200 < panel.height <= 242
 
 
 def test_the_density_panels_of_a_page_that_was_wide_have_their_labels_in_the_figure(show) -> None:

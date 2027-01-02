@@ -94,6 +94,26 @@ One opacity for all series was the other way. The value that `#0072b2` needs mak
 colors, text and layout. It no longer includes the color of the background and of the text, or the
 opacity of the error bars.
 
+### The layout in a small window (amended 2027-01-02, #2641)
+
+In the smallest window, the legend of a dwell-time survival plot covered its curves, and the panels
+of a transition-density plot were 24 pixels high. So the layout of these two plots in the preview
+can now differ from that of the file.
+
+- **Dwell-time survival.** The legend and the numbers inside the axes go under the plot, together,
+  at a size where one of them leaves the axes, touches another or covers a curve. At any other size
+  they are where the file has them.
+- **Transition-density plot.** Where a panel would be less than 1.2 inches high or wide, the panels
+  take fewer columns, down to one.
+- **Each other plot keeps the layout of the file**, and so do the data, the text and the colors of
+  these two.
+- The preview changes its own figure only. An export starts from a copy that is made before that, so
+  no file depends on the size of the window.
+
+The same change in the file was the other way. It would change each exported figure and its golden
+values, and a file has a size at which these parts have room. To leave the preview as the file has
+it was the third way, and then nobody can read it in a small window.
+
 ### What an exported file keeps
 
 Black text on an opaque white background, in every theme, with the same provenance record. The

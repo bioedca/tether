@@ -1068,8 +1068,8 @@ def _preview_canvas() -> type:
     canvas (#2259).
 
     ``fit`` receives the least height of the preview at each new width, before the draw, so that
-    the page gives it that height first (#946). The legend and the texts inside the axes go under
-    the plot at a size where they have no room (#2641).
+    the page gives it that height first (#946). The legend and the texts of a dwell-time plot go
+    under it at a size where they have no room in the axes (#2641).
 
     A draw takes no setting of a ``matplotlibrc`` file, as an export takes none (#2652).
     """
@@ -1078,8 +1078,10 @@ def _preview_canvas() -> type:
     from pyqtgraph.Qt import QtCore  # noqa: PLC0415
 
     class PreviewCanvas(FigureCanvasQTAgg):
-        def __init__(self, figure: Figure, fit: Callable[[int], object]) -> None:
-            prepare_preview(figure)
+        def __init__(
+            self, figure: Figure, fit: Callable[[int], object], plot_id: str = ""
+        ) -> None:
+            prepare_preview(figure, plot_id)
             super().__init__(figure)
             self._fit = fit
             self._least: int | None = None  # a height that the page does not know yet
@@ -3324,7 +3326,8 @@ class AnalysisSection:
         if outcome.figure is not None:
             # Before the canvas, which gives the figure the size and the scale of the window.
             self._figure_copy = pickle.dumps(outcome.figure)
-            self._canvas = _preview_canvas()(outcome.figure, self._preview.setMinimumHeight)
+            fit = self._preview.setMinimumHeight
+            self._canvas = _preview_canvas()(outcome.figure, fit, outcome.plot_id)
             self._canvas.setObjectName("analysis-canvas")
             for event in ("motion_notify_event", "axes_leave_event", "figure_leave_event"):
                 self._canvas.mpl_connect(event, self._on_hover)
