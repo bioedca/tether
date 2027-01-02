@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from _gui_harness import tab_stops
+
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 _needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
 
@@ -270,3 +272,25 @@ def test_decision_excludes_enabled_but_unchecked_box(qtbot) -> None:
     )
     dlg.window_checkbox("id-a").setChecked(True)  # id-b stays enabled but unchecked
     assert dlg.decision().accept_windows == ("id-a",)
+
+
+def test_tab_and_shift_tab_leave_the_table(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    traces = [
+        _trace(n, key, window=_window(), cls=_applicable_class()) for n, key in enumerate("ab")
+    ]
+    dlg = _dialog(qtbot, _report(traces, has_model=True))
+    with qtbot.waitActive(dlg.dialog):
+        dlg.dialog.show()
+        dlg.dialog.activateWindow()
+    (table,) = dlg.dialog.findChildren(QtWidgets.QTableWidget)
+    stops = tab_stops(qtbot, table, QtCore.Qt.Key.Key_Tab)
+    assert tab_stops(qtbot, table, QtCore.Qt.Key.Key_Backtab) == stops[::-1]
+    # The Accept boxes of the two rows, then what is below the table.
+    boxes = [
+        box(t.molecule_id) for t in traces for box in (dlg.window_checkbox, dlg.class_checkbox)
+    ]
+    assert stops[:4] == boxes
+    buttons = [stop.text() for stop in stops if isinstance(stop, QtWidgets.QPushButton)]
+    assert "Select all applicable" in buttons

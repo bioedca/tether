@@ -840,6 +840,47 @@ def test_the_missing_values_show_while_the_first_text_gives_another_state(
     assert not ranker.button("compute").isHidden()
 
 
+@pytest.mark.parametrize("lost", [False, True], ids=["opened-read-only", "lock-lost"])
+def test_compute_now_is_off_in_a_read_only_project_and_says_why(
+    qtbot, shell, tmp_path, lost
+) -> None:
+    """#2651: the button was on in both docks, and a click gave a refusal."""
+    from tether.gui.ranker_panel import COMPUTE_TIP
+    from tether.project import lock
+
+    project, _ = _store(tmp_path, features=False)
+    kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+    held = None if lost else lock.acquire(project.path, identity=kim)
+    _open(qtbot, shell, project.path)
+    shell.molecule_list.setCurrentRow(0)
+    assert shell.find_similar().results == ()
+    docks = (shell.ranker_panel.button("compute"), shell.similar_panel.compute_button)
+    if lost:
+        for button in docks:
+            assert button.isEnabled() and button.toolTip() == COMPUTE_TIP
+        mine = lock.read_lock(project.path)
+        assert lock.release(project.path, mine)
+        held = lock.acquire(project.path, identity=kim)
+        shell._refresh_project_lock()
+    try:
+        assert shell.read_only_reason is not None
+        for button in docks:
+            assert not button.isHidden() and not button.isEnabled()
+            assert button.toolTip() == (
+                f"Not available: the project is read-only: {shell.read_only_reason}"
+            )
+        if not lost:  # no text says to press a button that is off
+            todo = "What to do: open the project when Tether can write it, then press Compute now."
+            assert shell.ranker_panel.model_text.endswith(todo)
+            assert shell.similar_panel.header.endswith(todo)
+    finally:
+        assert lock.release(project.path, held)
+    # Opened again with the lock free, the project takes the values.
+    _open(qtbot, shell, project.path)
+    button = shell.ranker_panel.button("compute")
+    assert button.isEnabled() and button.toolTip() == COMPUTE_TIP
+
+
 def test_the_missing_values_line_follows_the_first_text(qtbot) -> None:
     from tether.gui.ranker_panel import RankerPanel, values_refusal
 

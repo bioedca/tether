@@ -216,6 +216,7 @@ class DeepLasiWizardDialog:
         self._table.setHorizontalHeaderLabels(list(_CONFIRM_COLUMNS))
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._table.setTabKeyNavigation(False)  # Tab leaves the table (#2634)
         self._table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
         layout.addWidget(self._table, stretch=1)
 
@@ -273,6 +274,7 @@ class DeepLasiWizardDialog:
         self._report_table.setHorizontalHeaderLabels(list(_REPORT_COLUMNS))
         self._report_table.verticalHeader().setVisible(False)
         self._report_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._report_table.setTabKeyNavigation(False)  # Tab leaves the table (#2634)
         layout.addWidget(self._report_table, stretch=1)
         return page
 
@@ -413,6 +415,14 @@ class DeepLasiWizardDialog:
             self._table.setItem(row, _COL_NOTES, notes)
 
         self._table.resizeColumnsToContents()
+        # Qt puts controls made after the dialog behind its last button: Tab goes from the
+        # table to the controls in its cells, row by row, and then on (#2634).
+        before: QtWidgets.QWidget = self._table
+        for row in range(len(plans)):
+            for column in (_COL_MODE, _COL_COORDS, _COL_OUTPUT):
+                cell = self._table.cellWidget(row, column)
+                QtWidgets.QWidget.setTabOrder(before, cell)
+                before = cell
         self._sync_layout_controls()
         self._refresh_confirm()
 

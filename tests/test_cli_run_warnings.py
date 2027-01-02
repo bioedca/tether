@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""``tether run`` prints the warnings that the command of a step prints alone (#2561).
+"""``tether run`` prints what the command of a step prints alone about its result.
+
+These are its warnings (#2561), and its problems, which fail the step (#2654).
 
 Each command gets a made-up result with a warning, so that no movie is read and no model is
 fitted. The same result goes to the command alone and to a recipe step. The tests check:
@@ -10,7 +12,9 @@ fitted. The same result goes to the command alone and to a recipe step. The test
 * a step that ends as failed after its command gave a result prints them too;
 * a skipped step, ``--dry-run`` and a count-only extraction print none;
 * the apparent-E warning comes after them, once in a run;
-* a stderr that cannot take a line does not stop the recipe.
+* a stderr that cannot take a line does not stop the recipe;
+* a result for which the command alone does not exit ``0`` fails the step, with the lines of the
+  command.
 
 ``tests/test_cli_import.py``, ``tests/test_cli_maps.py`` and ``tests/test_cli_plot.py`` run a step
 with a real result.
@@ -21,6 +25,7 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,17 +38,26 @@ pytest.importorskip("h5py")
 from tether import cli  # noqa: E402
 from tether.cli import main  # noqa: E402
 from tether.imaging.side_check import DonorSideCheck  # noqa: E402
-from tether.project.batch import BatchSummary, MovieJob, MovieResult  # noqa: E402
+from tether.project.batch import (  # noqa: E402
+    BatchSummary,
+    MovieJob,
+    MovieResult,
+    StageResult,
+)
+from tether.project.correct import ConditionCorrection, CorrectionSummary  # noqa: E402
 from tether.project.extract import ExtractionSummary  # noqa: E402
 from tether.services import recipe as recipe_service  # noqa: E402
 from tether.services import registry  # noqa: E402
 from tether.services.batch import BatchResult  # noqa: E402
+from tether.services.compositions import OpenCompositionResult  # noqa: E402
 from tether.services.condition_fits import (  # noqa: E402
     FAILED,
     SAVED,
     ConditionFit,
     ConditionFitsResult,
 )
+from tether.services.correction_commands import CorrectPassResult  # noqa: E402
+from tether.services.corrections import CorrectionFailure  # noqa: E402
 from tether.services.deeplasi import DeepLasiImportResult, ImportedAcquisition  # noqa: E402
 from tether.services.extract import ExtractResult  # noqa: E402
 from tether.services.import_movies import (  # noqa: E402
@@ -152,6 +166,28 @@ def _map(**fields: Any) -> MapCreateResult:
 def _map_check(*, confirmed: bool) -> MapCheckResult:
     said = ("optics: the map has '60x'; the movie has '100x'",)
     return MapCheckResult("map-1", confirmed, (), said, (), confirmed, None)
+
+
+def _not_drawn() -> OpenCompositionResult:
+    shown = _opened(None).composition
+    missing = (("WT\n", "the project one\x1b[2J.tether cannot be found"), ("Mut", "no molecules"))
+    return OpenCompositionResult(
+        Path("c.json"), shown, missing, "the correction state is GAMMA_REVIEW", "no frame time"
+    )
+
+
+def _withheld(*failed: str) -> CorrectPassResult:
+    """A pass that left the molecules of ``failed`` at apparent E, and corrected those of "A"."""
+    conditions = tuple(
+        ConditionCorrection(c, None, None, None, None, 2, 0, 0, 2, True) for c in failed
+    )
+    corrected = ConditionCorrection("A", 0.1, 1.1, "estimated", "estimated", 2, 2, 0, 0, False)
+    n = 2 * len(failed)
+    summary = CorrectionSummary(
+        2 + n, 2, 0, n, False, False, "s", (corrected, *conditions), None, failed
+    )
+    failure = CorrectionFailure("GAMMA_REVIEW", failed, False, "k")
+    return CorrectPassResult(Path("one.tether"), summary, "GAMMA_REVIEW", failure)
 
 
 def _opened(refit: str | None) -> Any:
@@ -286,6 +322,75 @@ def test_each_command_with_a_rule_is_in_a_test() -> None:
     assert ruled == {name for name, *_ in _CASES.values()} | {"batch", "deeplasi-import"}
 
 
+# --- a result for which the command alone does not exit 0 (#2654) --------------------------------
+
+#: ``id: (command, options, its exit code, fields, result, the message of the step, its lines)``.
+_PROBLEMS: dict[str, tuple[str, list[str], int, dict[str, Any], Any, str, list[str]]] = {
+    "correct-run": (
+        "correct run",
+        ["correct", "run", "one.tether"],
+        3,
+        {"project": "one.tether"},
+        _withheld("B\x1b[2J", ""),
+        r"corrections unavailable for B\x1b[2J, (no condition): 4 molecule(s) stay at apparent E",
+        [r"tether correct run: corrections unavailable for B\x1b[2J, (no condition): a factor was"],
+    ),
+    "map-check": (
+        "map check",
+        ["map", "check", "m\n.npz", "a.tif", "--optics", "100x"],
+        1,
+        {"map_path": "m\n.npz", "movie": "a.tif", "optics": "100x"},
+        dataclasses.replace(_map_check(confirmed=False), refusals=("frame size: 4", "other side")),
+        "frame size: 4; other side",
+        [
+            "  warning: optics: the map has '60x'; the movie has '100x'; not confirmed",
+            r"tether map check: m\n.npz cannot register a.tif: frame size: 4; other side",
+        ],
+    ),
+    "open-composition": (
+        "open-composition",
+        ["open-composition", "c.json"],
+        1,
+        {"path": "c.json"},
+        _not_drawn(),
+        r"WT\n: the project one\x1b[2J.tether cannot be found; Mut: no molecules; "
+        "the correction state is GAMMA_REVIEW; no frame time",
+        [
+            r"tether open-composition: WT\n: the project one\x1b[2J.tether cannot be found",
+            "Mut: no molecules",
+            "tether open-composition: the correction state is GAMMA_REVIEW",
+            "tether open-composition: no frame time",
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _PROBLEMS)
+def test_a_step_fails_with_the_lines_that_its_command_prints_alone(
+    tmp_path, monkeypatch, capsys, case
+) -> None:
+    name, argv, code, fields, result, message, parts = _PROBLEMS[case]
+    monkeypatch.chdir(tmp_path)
+    ran = _answer(monkeypatch, name, result)
+    assert main(argv) == code
+    alone = capsys.readouterr().err.splitlines()
+    assert len(alone) == len(parts)
+    assert all(line.startswith(part) for part, line in zip(parts, alone, strict=True))
+
+    assert main(["run", _recipe(tmp_path, name, fields, fields)]) == 1
+    out, err = capsys.readouterr()
+    assert out == f"step 1/2 {name}: failed: {message}\n"
+    lines = [line.replace(f"{tmp_path.resolve()}{os.sep}", "") for line in err.splitlines()]
+    assert lines[:-1] == alone  # a recipe reads a path from its own folder
+    assert lines[-1].startswith("tether run: a step failed;")
+    assert len(ran) == 2  # the command alone and step 1
+
+
+def test_each_command_with_a_problem_rule_is_in_a_test() -> None:
+    ruled = {name for name, route in cli._ROUTES.items() if route.problems is not None}
+    assert ruled == {name for name, *_ in _PROBLEMS.values()}
+
+
 # --- the two commands that say it on stdout -----------------------------------------------------
 
 
@@ -317,6 +422,33 @@ def test_a_batch_step_names_the_movies_that_look_swapped_on_stderr(
     first, second = err.splitlines()
     assert first.startswith(r"  warning: a\n: 9 of 10") and second.startswith("  warning: d: 9 of")
     assert f"  {second.removeprefix('  warning: ').removesuffix('.')}" == said[1]
+
+
+def test_a_batch_step_names_each_movie_that_was_kept_with_a_flag(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a.tif").write_bytes(b"x")
+    over = StageResult("extract", "done", "12 molecule(s); low-confidence registration (flagged)")
+    few = StageResult("correct", "done", "α=0.100, γ from few clean steps: 1 of 9 (flagged)")
+    good = StageResult("extract", "done", "7 molecule(s)")
+    results = [
+        MovieResult(MovieJob("a.tif", "o/a.tether", name="a\n"), {"extract": over, "correct": few}),
+        MovieResult(MovieJob("b.tif", "o/b.tether"), {"extract": good}),
+        MovieResult(MovieJob("c.tif", "o/c.tether"), {"extract": good, "correct": few}),
+    ]
+    summary = BatchSummary(results=results, policy="warn", idealize_requested=False)
+    _answer(monkeypatch, "batch", BatchResult(summary, Path("o/batch.jsonl")))
+
+    assert main(["run", _recipe(tmp_path, "batch", {"movies": ["a.tif"], "out_dir": "o"})]) == 0
+    out, err = capsys.readouterr()
+    assert out == "step 1/1 batch: done\n"
+    clean = "correct (α=0.100, γ from few clean steps: 1 of 9)."
+    assert err.splitlines() == [
+        r"  warning: a\n: flagged: extract (12 molecule(s); low-confidence registration).",
+        rf"  warning: a\n: flagged: {clean}",
+        f"  warning: c: flagged: {clean}",
+    ]
 
 
 def test_a_deeplasi_import_step_names_the_acquisition_of_each_warning(

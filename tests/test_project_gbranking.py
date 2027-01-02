@@ -42,7 +42,9 @@ from tether.project.gbranking import (  # noqa: E402
     FeatureCacheIncompleteError,
     ranker_precision_at_k,
     ranker_ranking,
+    read_scoring_inputs,
     train_ranker,
+    weighted_training_set,
 )
 from tether.project.labels import accept, reject  # noqa: E402
 from tether.project.ranking import baseline_precision_at_k, ranking_dataset  # noqa: E402
@@ -253,6 +255,67 @@ def test_no_labels_is_refused(tmp_path) -> None:
         train_ranker(proj)
     with pytest.raises(ValueError, match="no labeled molecules"):
         ranker_ranking(proj)
+
+
+def test_carried_labels_that_wait_are_named_and_do_not_train(tmp_path) -> None:
+    """#2651: the refusal said that a project has no labels while its carried labels waited."""
+    import h5py
+
+    from tether.io import generations
+
+    donor, acceptor = _six_valid_traces()
+    proj, keys = _build_store(tmp_path / "x.tether", donor, acceptor)
+    compute_features(proj)
+    accept(proj.path, keys[0])
+    accept(proj.path, keys[1])
+    reject(proj.path, keys[2])
+    ids = [
+        m.decode() if isinstance(m, bytes) else str(m)
+        for m in read_molecules(proj.path)["molecule_id"]
+    ]
+
+    def hold(*rows: int) -> None:
+        waits = {ids[row]: generations.PENDING_LABEL_REVIEW for row in rows}
+        with h5py.File(proj.path, "r+") as f:
+            generations.append_label_reviews(f, waits)
+
+    def refusal() -> str | None:
+        return read_scoring_inputs(proj).refusal
+
+    hold(5)  # a carried molecule with no label is no label that waits
+    assert weighted_training_set(proj).n_waiting == 0
+    assert refusal() is None
+    hold(2)
+    training = weighted_training_set(proj)
+    assert (training.n_train, training.n_waiting) == (2, 1)
+    assert refusal().endswith(
+        "got only accepted labels. 1 carried label waits for confirmation in Curation → "
+        "Reconcile trace generations"
+    )
+    hold(0, 1)
+    training = weighted_training_set(proj)
+    assert (training.n_train, training.n_waiting) == (0, 3)
+    text = (
+        "x.tether has 3 carried labels that wait for confirmation, and no other label can train "
+        "the ranker. Confirm them in Curation → Reconcile trace generations"
+    )
+    assert refusal() == text
+    with pytest.raises(ValueError) as refused:
+        ranker_ranking(proj)
+    assert str(refused.value) == text
+
+
+def test_a_single_class_is_refused_in_the_words_of_the_ranker(tmp_path) -> None:
+    from tether.ml.gbranker import train_quality_ranker
+
+    donor, acceptor = _six_valid_traces()
+    proj, keys = _build_store(tmp_path / "x.tether", donor, acceptor)
+    compute_features(proj)
+    reject(proj.path, keys[0])
+    training = weighted_training_set(proj)
+    with pytest.raises(ValueError) as refused:
+        train_quality_ranker(training.X, training.y, training.feature_names)
+    assert read_scoring_inputs(proj).refusal == str(refused.value)
 
 
 def test_before_compute_features_raises(tmp_path) -> None:
