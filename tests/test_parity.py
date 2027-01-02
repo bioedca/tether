@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import subprocess
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -1025,11 +1028,44 @@ def test_the_standalone_reference_is_bound_to_its_inputs_settings_and_pin():
     workflow = (REPO / ".github" / "workflows" / "sidecar.yml").read_text(encoding="utf-8")
     pin = workflow.split("tmaven.git@", 1)[1].split('"', 1)[0]
     assert len(pin) >= 7 and reference["tmaven_commit"].startswith(pin)
+    assert re.fullmatch("[0-9a-f]{40}", reference["tmaven_commit"])  # no "-dirty" clone
     assert set(reference["families"]) == {"kmeans_vbhmm", "vbgmm_vbhmm", "vbfret"}
     for family, record in reference["families"].items():
         assert record["settings"] == standalone.FAMILIES[family][1]
         seeds = [row["seed"] for row in record["seed_spread"]]
         assert seeds[0] == record["seed"] and len(set(seeds)) >= 5
+
+
+def test_the_standalone_script_names_the_commit_of_each_kind_of_install(tmp_path, monkeypatch):
+    """The pin is a Git requirement; the weekly upstream job installs a cloned directory."""
+
+    def installed(record: dict) -> str | None:
+        found = SimpleNamespace(read_text=lambda name: json.dumps(record))
+        monkeypatch.setattr(standalone.metadata, "distribution", lambda name: found)
+        return standalone._commit()
+
+    def git(*argv: str) -> str:
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
+        argv = ("git", "-C", str(clone), *who, *argv)
+        return subprocess.run(argv, check=True, capture_output=True, text=True).stdout.strip()
+
+    assert (
+        installed({"url": "https://example.org/t.git", "vcs_info": {"commit_id": "ab1"}}) == "ab1"
+    )
+    clone = tmp_path / "a clone"
+    clone.mkdir()
+    directory = {"url": clone.as_uri(), "dir_info": {}}
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    assert installed(directory) is None  # not a Git clone
+    git("init", "--quiet")
+    (clone / "prior.py").write_text("b = 0.01")
+    git("add", "prior.py")
+    git("commit", "--quiet", "-m", "one")
+    git("tag", "v1")
+    head = git("rev-parse", "HEAD")
+    assert installed(directory) == head
+    (clone / "prior.py").write_text("b = 1.0")
+    assert installed(directory) == f"{head}-dirty"
 
 
 def test_no_limit_of_the_same_seed_checks_is_wider_than_the_accepted_one():

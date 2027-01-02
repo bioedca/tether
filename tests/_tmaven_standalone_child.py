@@ -26,9 +26,12 @@ import hashlib
 import json
 import os
 import platform
+import subprocess
 import sys
 from importlib import metadata
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import numpy as np
 
@@ -227,10 +230,20 @@ def _sha256(path: str) -> str:
     return hashlib.sha256((REPO / path).read_bytes()).hexdigest()
 
 
-def _commit() -> str:
-    """Return the commit of the installed tMAVEN, which pip records."""
+def _commit() -> str | None:
+    """Return the commit of the installed tMAVEN, or ``None`` if it is not known.
+
+    pip records it for the pinned install. The weekly upstream job installs a cloned directory, for
+    which pip records only the directory, so Git names the commit. A changed clone gets the suffix
+    ``-dirty``. The base matrix refuses committed values that do not name the pin.
+    """
     record = json.loads(metadata.distribution("tmaven").read_text("direct_url.json"))
-    return record["vcs_info"]["commit_id"]
+    if "vcs_info" in record:
+        return record["vcs_info"]["commit_id"]
+    clone = url2pathname(urlsplit(record["url"]).path)
+    describe = ["git", "-C", clone, "describe", "--always", "--exclude=*", "--abbrev=40", "--dirty"]
+    done = subprocess.run(describe, capture_output=True, text=True, check=False)
+    return done.stdout.strip() or None
 
 
 def _dump(value, depth: int = 0) -> str:
