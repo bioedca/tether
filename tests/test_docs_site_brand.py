@@ -14,6 +14,8 @@ heading font and new images, so these tests keep that sentence true:
 * the home page shows the lockup once for each scheme, with alternative text;
 * pages write two kinds of callout only, a note and a warning, and the stylesheet gives them
   brand grays and no state color, with each text at 7:1 or more on the page ground (#186);
+* the header and the footer take each color from a token of the ink band, and each header text has
+  7:1 or more on the ground of its control (#1555);
 * no stylesheet under ``docs/`` and no theme override under ``overrides/`` loads a font, an
   image, a stylesheet or a script from another host;
 * the **built** site does the same, page by page. That test reads the folder that
@@ -22,7 +24,8 @@ heading font and new images, so these tests keep that sentence true:
   does not install Zensical. With the variable set, a missing folder fails.
 
 The built-site tests read facts, not the exact HTML of one generator (#1546): the icon link
-names the brand favicon, the header logo is the brand logo, each page links the stylesheets of
+names the brand favicon, the header logo is the small lockup with the name of the site, the header
+has the two group tabs and marks the group of the page (#1555), each page links the stylesheets of
 ``extra_css``, and the header has the source component. Each is parsed by element and attribute,
 and each URL is resolved against its page, so Material for MkDocs (``href="assets/…"``) and
 Zensical (``href="./assets/…"``, ADR-0161) both pass when the site is correct. A last built-site
@@ -231,7 +234,7 @@ def test_the_theme_uses_the_brand_logo_favicon_palette_and_stylesheets() -> None
     config = _config()
     theme = config["theme"]
     assert theme["font"] is False  # no Google Fonts link (docs/privacy.md)
-    assert theme["logo"] == "assets/brand/logo.svg"
+    assert theme["logo"] == "assets/brand/lockup-small-dark.svg"  # chalk, on the ink band (#1555)
     assert theme["favicon"] == "assets/brand/favicon.svg"
     schemes = {entry["scheme"]: entry for entry in theme["palette"]}
     assert set(schemes) == {"default", "slate"}
@@ -372,6 +375,49 @@ def test_each_text_in_a_callout_has_7_to_1_on_the_page_ground(scheme: str) -> No
         assert _contrast(colors[name], ground) >= 7, (scheme, name, colors[name], ground)
 
 
+# --- The header and the footer (#1555) ---------------------------------------------------------
+
+
+def _band_rules() -> str:
+    """The header and footer section of site.css, without its comments."""
+    _, found, rest = SITE_CSS.read_text(encoding="utf-8").partition(
+        "The header and the footer (#1555)"
+    )
+    assert found, "site.css has no header section"
+    rules = rest.split("*/", 1)[1].partition("/*\n * Callouts (#186)")[0]
+    return re.sub(r"/\*.*?\*/", "", rules, flags=re.DOTALL)
+
+
+def test_the_header_and_the_footer_take_their_colors_from_the_ink_band() -> None:
+    rules = _band_rules()
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b(?!\))|\brgba?\(", rules)
+    for name, ground in (
+        (".md-header", "background-color"),
+        (".md-footer", "--md-footer-bg-color"),
+    ):
+        (rule,) = re.findall(rf"^{re.escape(name)} \{{(.*?)^\}}", rules, re.S | re.M)
+        assert f"  {ground}: var(--tether-band);" in rule, name
+    # A heavier weight and a line mark the current group, and no color does.
+    (current,) = re.findall(r"^\.tether-tabs a\[aria-current\] \{(.*?)^\}", rules, re.S | re.M)
+    assert "font-weight: 700;" in current
+    assert "border-bottom-color: currentcolor;" in current
+    assert not re.search(r"^\s*(color|opacity):", current, re.M)
+
+
+@pytest.mark.parametrize("scheme", ["default", "slate"])
+def test_each_control_of_the_header_has_7_to_1_for_its_text(scheme: str) -> None:
+    """The search field and the version menu sit on the band text color at a share of the band."""
+    colors = _scheme_colors(scheme)
+    text, band = colors["--tether-band-text"], colors["--tether-band"]
+    mix = r"color-mix\(in srgb, var\(--tether-band-text\) (\d+)%, transparent\)"
+    shares = [int(share) / 100 for share in re.findall(mix, _band_rules())]
+    assert len(shares) == 2, shares  # at rest, and below the pointer
+    for share in (0.0, *shares):
+        pairs = [(int(text[i : i + 2], 16), int(band[i : i + 2], 16)) for i in (1, 3, 5)]
+        ground = "#" + "".join(f"{round(share * t + (1 - share) * b):02x}" for t, b in pairs)
+        assert _contrast(text, ground) >= 7, (scheme, share, ground)
+
+
 # --- The built site ----------------------------------------------------------------------------
 
 
@@ -402,6 +448,11 @@ class _Header(HTMLParser):
         self.logos: list[tuple[str, dict[str, str]]] = []
         #: The ``href`` of each header source component, which asks the GitHub API (#761).
         self.sources: list[str] = []
+        #: The ``aria-label`` of each header logo, which a screen reader says as its name.
+        self.logo_names: list[str] = []
+        #: Each group tab of the header (#1555), as ``[text, href, aria-current]``.
+        self.tabs: list[list[str]] = []
+        self._in_tabs = False
         self._in_logo = False
         self.feed(text)
         self.close()
@@ -419,6 +470,11 @@ class _Header(HTMLParser):
             self.stylesheets.append(values.get("href", ""))
         if {"md-header__button", "md-logo"} <= classes:
             self._in_logo = True
+            self.logo_names.append(values.get("aria-label", ""))
+        if "tether-tabs" in classes:
+            self._in_tabs = True
+        elif tag == "a" and self._in_tabs:
+            self.tabs.append(["", values.get("href", ""), values.get("aria-current", "")])
         if tag == "a" and "md-source" in classes and values.get("data-md-component") == "source":
             self.sources.append(values.get("href", ""))
 
@@ -431,10 +487,14 @@ class _Header(HTMLParser):
         # An end tag before any element inside the logo closes the logo empty, so an image
         # after it is not the logo's.
         self._no_logo_element()
+        if tag == "ul":
+            self._in_tabs = False
 
     def handle_data(self, data: str) -> None:
         if data.strip():
             self._no_logo_element()
+        if self._in_tabs and self.tabs:
+            self.tabs[-1][0] += data.strip()
 
     def close(self) -> None:
         super().close()
@@ -527,11 +587,32 @@ def test_the_built_site_loads_nothing_from_another_host(built_site: Path) -> Non
     assert set(sources) == {_config()["repo_url"]}
 
 
+def _built_path(source: str) -> str:
+    """The path in the built folder of the page ``source``, as ``nav`` names it."""
+    folder = re.sub(r"(^|/)(index|README)$", "", source.removesuffix(".md"))
+    return f"{folder}/index.html" if folder else "index.html"
+
+
+def _nav_pages(entry: object) -> list[str]:
+    """Each page below one entry of ``nav``, in the order of the navigation."""
+    if isinstance(entry, str):
+        return [_built_path(entry)]
+    values = entry if isinstance(entry, list) else list(entry.values())  # type: ignore[attr-defined]
+    return [page for value in values for page in _nav_pages(value)]
+
+
 def test_the_built_site_uses_the_brand_on_every_page(built_site: Path) -> None:
     pages = _built_pages(built_site)
     assert "index.html" in pages and len(pages) > 50, len(pages)
     config = _config()
     favicon, logo = config["theme"]["favicon"], config["theme"]["logo"]
+    groups = {
+        name.replace("&amp;", "&"): _nav_pages(entries)
+        for group in config["nav"]
+        for name, entries in group.items()
+    }
+    assert list(groups) == ["Using Tether", "Project & maintainers"]
+    assert {page for listed in groups.values() for page in listed} <= set(pages)
     wrong: dict[str, list[str]] = {}
     for page, text in pages.items():
         problems = []
@@ -546,6 +627,16 @@ def test_the_built_site_uses_the_brand_on_every_page(built_site: Path) -> None:
             for tag, attrs in header.logos
         ):
             problems.append(f"the header logo is not an image of {logo}")
+        if header.logo_names != [config["site_name"]]:
+            problems.append(f"the name of the header logo is {header.logo_names}")
+        # Each tab goes to the first page of its group, and the group of this page is the current
+        # one. A page that is not in the navigation, such as a decision record, has none.
+        tabs = [
+            (text, re.sub(r"(^|/)$", r"\1index.html", site_path(page, url) or ""), bool(current))
+            for text, url, current in header.tabs
+        ]
+        if tabs != [(name, listed[0], page in listed) for name, listed in groups.items()]:
+            problems.append(f"the group tabs are {tabs}")
         loaded = {site_path(page, url) for url in header.stylesheets}
         problems += [
             f"no stylesheet link to {name}" for name in config["extra_css"] if name not in loaded
