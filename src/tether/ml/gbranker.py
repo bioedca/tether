@@ -80,6 +80,10 @@ References
 
 from __future__ import annotations
 
+import sys
+import threading
+import warnings
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -88,7 +92,7 @@ import numpy as np
 from tether.ml.ranking import RankedTraces, rank_by_score
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
 __all__ = ["RankerHyperparams", "QualityRanker", "train_quality_ranker"]
 
@@ -237,6 +241,32 @@ def _as_sample_weight(sample_weight: object, n_rows: int) -> np.ndarray:
     return weights
 
 
+#: Held for each fit, because on Windows the limit covers the whole process (#2158).
+_ONE_FIT = threading.Lock()
+
+
+@contextmanager
+def _one_openmp_thread() -> Iterator[None]:
+    """Limit OpenMP to one thread for one fit at a time, and give the old number back after it.
+
+    scikit-learn must be imported before: threadpoolctl limits only the libraries that are
+    loaded when the limit starts. BLAS has its own limit, which stays as it is.
+
+    With libgomp (Linux) and libomp (macOS) the limit acts on the calling thread only. The
+    OpenMP library of Windows has one number for the process. Of two limits that overlap there,
+    the second would read the one thread of the first as the old number, and the process would
+    keep it. The lock prevents that, so a second fit waits for the first.
+    """
+    from threadpoolctl import threadpool_limits
+
+    if sys.platform == "win32":
+        # The Windows environment loads LLVM's OpenMP under its two names, for MKL. threadpoolctl
+        # warns about that at each limit, and the warning is about Linux.
+        warnings.filterwarnings("ignore", message=r"\s*Found Intel OpenMP", category=RuntimeWarning)
+    with _ONE_FIT, threadpool_limits(limits=1, user_api="openmp"):
+        yield
+
+
 def train_quality_ranker(
     X: object,
     y: object,
@@ -250,7 +280,8 @@ def train_quality_ranker(
     The fit runs with one OpenMP thread, whatever the number of cores. scikit-learn would use
     one thread for each core, and such a fit takes seconds on a busy machine, because its
     threads wait for cores that other work holds. The scores do not depend on the number of
-    threads. The limit ends with the fit, also when the fit raises an error.
+    threads. The limit ends with the fit, also when the fit raises an error. Two fits in one
+    process run one after the other.
 
     Parameters
     ----------
@@ -291,7 +322,6 @@ def train_quality_ranker(
     # Lazy import: keeps ``import tether.ml`` free of the scikit-learn (base-lock) dependency
     # until a model is actually trained.
     from sklearn.ensemble import HistGradientBoostingClassifier
-    from threadpoolctl import threadpool_limits
 
     names = tuple(str(n) for n in feature_names)
     matrix = np.asarray(X, dtype=np.float64)
@@ -324,11 +354,8 @@ def train_quality_ranker(
         early_stopping=hp.early_stopping,
         random_state=hp.random_state,
     )
-    # The estimator has no parameter for its threads: it reads the size of the OpenMP pool when
-    # the fit starts. threadpoolctl limits only the libraries that are loaded at this moment, so
-    # the import of the estimator, which loads OpenMP, must stay before this line. BLAS has its
-    # own limit, which stays as it is.
-    with threadpool_limits(limits=1, user_api="openmp"):
+    # The estimator has no parameter for its threads: it reads the OpenMP number when it starts.
+    with _one_openmp_thread():
         model.fit(matrix, labels, sample_weight=weights)
     # classes_ is [False, True] (labels coerced to bool); the good-probability column is
     # whichever position True lands in — read it explicitly rather than assuming column 1.

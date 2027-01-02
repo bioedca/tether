@@ -9,8 +9,11 @@ its fit.
 Each test runs its fits in a child process that starts with three OpenMP threads. The number
 comes from the test, so it does not depend on the cores of the machine or on the variables that
 the test session gives its pytest-xdist workers (``THREAD_COUNT_ENVS`` in ``tests/conftest.py``).
-The child looks at the pool from inside the fit: the estimator draws its seed from the random
+The child reads the number from inside the fit: the estimator draws its seed from the random
 state when the fit starts, and ``Probe`` is a random state that runs a function at that draw.
+
+A ``RuntimeWarning`` ends the child. On Windows threadpoolctl gives one at each limit, about two
+OpenMP libraries that the environment loads, and a user can do nothing about it.
 """
 
 from __future__ import annotations
@@ -33,12 +36,16 @@ import json, sys, threading
 import numpy as np
 from tether.ml.gbranker import RankerHyperparams, train_quality_ranker
 
-def pool():
-    # What the fit of scikit-learn would use now, and the size of each loaded OpenMP pool.
+def threads():
+    # The number of threads that a fit of scikit-learn takes when it starts now.
     from sklearn.utils._openmp_helpers import _openmp_effective_n_threads
+    return _openmp_effective_n_threads()
+
+def pools():
+    # That number, and the one of each OpenMP library that is loaded.
     from threadpoolctl import threadpool_info
     sizes = {i["num_threads"] for i in threadpool_info() if i["user_api"] == "openmp"}
-    return sorted(sizes | {_openmp_effective_n_threads()})
+    return sorted(sizes | {threads()})
 
 class Probe(np.random.RandomState):
     def __init__(self, look):
@@ -62,8 +69,8 @@ def fit(look=lambda: None, rows=12, **settings):
     return train_quality_ranker(X, y, ("f0", "f1", "f2"), hyperparams=hyperparams)
 
 seen = {}
-def note(name):
-    return lambda: seen.update({name: pool()})
+def note(name, read=threads):
+    return lambda: seen.update({name: read()})
 """
 
 
@@ -72,7 +79,13 @@ def _in_a_child(code: str, **variables: str) -> dict:
     env = {**os.environ, "OMP_NUM_THREADS": str(THREADS), **variables}
     env.pop("OMP_THREAD_LIMIT", None)
     done = subprocess.run(
-        [sys.executable, "-c", f"{_PRELUDE}\n{code}\nprint(json.dumps(seen))"],
+        [
+            sys.executable,
+            "-W",
+            "error::RuntimeWarning",
+            "-c",
+            f"{_PRELUDE}\n{code}\nprint(json.dumps(seen))",
+        ],
         env=env,
         capture_output=True,
         text=True,
@@ -88,15 +101,15 @@ def test_a_fit_runs_with_one_thread_and_gives_the_pool_back() -> None:
         """
 assert "sklearn" not in sys.modules
 fit(note("first fit"))
-note("after the first fit")()
+note("after the first fit", pools)()
 fit(note("second fit"))
-note("after the second fit")()
+note("after the second fit", pools)()
 """
     )
     assert seen == {
-        "first fit": [1],
+        "first fit": 1,
         "after the first fit": [THREADS],
-        "second fit": [1],
+        "second fit": 1,
         "after the second fit": [THREADS],
     }
 
@@ -110,45 +123,43 @@ def fail():
 try:
     fit(fail)
 except OSError:
-    note("after")()
+    note("after", pools)()
 """
     )
-    assert seen == {"fit": [1], "after": [THREADS]}
+    assert seen == {"fit": 1, "after": [THREADS]}
 
 
-def test_the_limit_reaches_no_other_thread() -> None:
-    # The ranker's worker fits while other threads of the application compute. Two fits that
-    # overlap also end with the pool as it was, whichever ends first.
+def test_two_fits_at_the_same_time_give_the_pool_back() -> None:
+    # On Windows the limit covers the whole process. A fit that started inside the limit of
+    # another one would read one thread as the old number and leave the process with it, so the
+    # second fit waits until the first has ended.
     seen = _in_a_child(
         """
 fit()
-inside = {"a": threading.Event(), "b": threading.Event()}
-go_on = {"a": threading.Event(), "b": threading.Event()}
+entered = {"a": threading.Event(), "b": threading.Event()}
+go_on = threading.Event()
 def work(name):
     def look():
         note("fit " + name)()
-        inside[name].set()
-        assert go_on[name].wait(60)
+        entered[name].set()
+        assert go_on.wait(60)
     fit(look)
-    note("after " + name)()
 workers = {name: threading.Thread(target=work, args=(name,)) for name in "ab"}
-for name in "ab":
-    workers[name].start()
-    assert inside[name].wait(60)
-note("main, during both")()
-for name in "ab":
-    go_on[name].set()
-    workers[name].join()
-note("main, after both")()
+workers["a"].start()
+assert entered["a"].wait(60)
+workers["b"].start()
+seen["b started during a"] = entered["b"].wait(1)
+go_on.set()
+for worker in workers.values():
+    worker.join()
+note("after both", pools)()
 """
     )
     assert seen == {
-        "fit a": [1],
-        "fit b": [1],
-        "main, during both": [THREADS],
-        "after a": [THREADS],
-        "after b": [THREADS],
-        "main, after both": [THREADS],
+        "fit a": 1,
+        "b started during a": False,
+        "fit b": 1,
+        "after both": [THREADS],
     }
 
 
@@ -172,10 +183,10 @@ for rows in (40, 20_000):
         OMP_WAIT_POLICY="passive",
     )
     assert seen == {
-        "40, limited": [1],
-        "40, not limited": [THREADS],
+        "40, limited": 1,
+        "40, not limited": THREADS,
         "40, equal": True,
-        "20000, limited": [1],
-        "20000, not limited": [THREADS],
+        "20000, limited": 1,
+        "20000, not limited": THREADS,
         "20000, equal": True,
     }
