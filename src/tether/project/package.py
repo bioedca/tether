@@ -26,6 +26,9 @@ it; a recipe is copied as the registry records it (ADR-0166).
   analysis set (#934), and of a result snapshot (#943) with its data tables. The projects
   that take part in the set enter too. The file of a record is the JSON text that the
   project stores, so its SHA-256 is the one that the project and the other records name.
+* **Figure files (#2432).** A project does not hold the figure files and the provenance file
+  of an export, only their checksums. The caller gives the files, and the checksum decides
+  which result each one belongs to.
 
 A project is copied byte for byte. It can hold the path of a movie outside its folder and
 the names of its curators, which the README of the package says.
@@ -39,7 +42,7 @@ import os
 import re
 import shutil
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
@@ -73,14 +76,16 @@ __all__ = [
 
 PACKAGE_FORMAT = "tether-package"
 #: The newest manifest version this Tether reads. It writes the lowest one that holds the
-#: entries: 2 with an analysis set or a result snapshot, else 1 (ADR-0166).
-PACKAGE_VERSION = 2
+#: entries: 3 with a figure file or a provenance file, 2 with an analysis set or a result
+#: snapshot, else 1 (ADR-0166).
+PACKAGE_VERSION = 3
 MANIFEST_NAME = "manifest.json"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 README_NAME = "README.txt"
 
 #: Each entry kind and the folder of its files. ``movie_frame`` files stay beside their
-#: ``.vsi`` movie. A ``result_table`` is a data table of a result snapshot (#1853).
+#: ``.vsi`` movie. A ``result_table`` is a data table of a result snapshot (#1853), and a
+#: ``result_figure`` and a ``result_provenance`` are files of its export (#2432).
 _FOLDERS = {
     "project": "projects",
     "movie": "movies",
@@ -91,12 +96,17 @@ _FOLDERS = {
     "analysis_set": "analysis-sets",
     "result_snapshot": "results",
     "result_table": "results",
+    "result_figure": "results",
+    "result_provenance": "results",
 }
 ENTRY_KINDS = tuple(_FOLDERS)
 _RELS = ("source", "part_of", "calibration")
-#: The kinds that a project stores as records and not as files (#1853). Their links have the
+#: The files of an export that the caller gives, with the rels ``figure`` and ``provenance``.
+#: A package can be whole without them (#2432).
+_FIGURE_KINDS = ("result_figure", "result_provenance")
+#: The kinds that the records of a project state (#1853). The links of the first three have the
 #: rels ``record``, ``member``, ``movie``, ``analysis_set``, ``result`` and ``table``.
-_RECORD_KINDS = ("analysis_set", "result_snapshot", "result_table")
+_RECORD_KINDS = ("analysis_set", "result_snapshot", "result_table", *_FIGURE_KINDS)
 #: The kinds of a source registry file (#912); a ``.vsi`` one of each has frame files.
 _SOURCE_KINDS = ("movie", "bead_video", "map_image")
 _CHUNK = 1 << 20
@@ -118,8 +128,14 @@ _README_FOLDERS = {
     "results": "The result snapshots, each a JSON file: what one exported figure shows, the "
     "analysis set and the fits that it was made from, its settings, and the name, the size "
     "and the SHA-256 checksum of each file of the export. The data tables of the figure are "
-    "CSV files here. The figure files are not in the package.",
+    "CSV files here.",
 }
+_README_NO_FIGURES = " The figure files are not in the package."
+_README_FIGURES = (
+    " A file of the kind result_figure is a figure file of the export, and a file of the kind "
+    "result_provenance is the JSON file that the export wrote beside the figure. A figure file "
+    "of a result that is not here was not given to Tether."
+)
 
 
 class PackageError(ValueError):
@@ -176,11 +192,12 @@ class PackagePlan:
     check of [`tether.project.package_check`][] reads each of them all the same (#958).
     ``unverified_sources`` holds the file of each source in ``unverified``, with the frame
     files of a ``.vsi`` source, and the file of each source that cannot be read.
-    ``placeholders`` names each project and map file that was not read because a cloud
+    ``placeholders`` names each project, map file and figure file that was not read because a cloud
     provider keeps its data (``download=False`` only, #1899), and ``source_placeholders``
     each source whose data, or the data of a frame file of it, the copy would download
     (``download=False`` only, #2204). ``notes`` says what changed in the projects since an
-    analysis set was frozen or a result was exported: it does not stop the package (#1853).
+    analysis set was frozen or a result was exported, and which files of a result were not
+    given (#2432): it does not stop the package (#1853).
     """
 
     files: tuple[PlannedFile, ...]
@@ -465,7 +482,8 @@ def _record_files(
 
     ``members`` gives, for each project reference, its file and its path in the package, and
     ``movies`` the [`_movie_sources`][] of each project by that path. The plan calls this with
-    the projects, and the verify with their copies in the package, so the two agree.
+    the projects, and the verify with their copies in the package, so the two agree. A file of
+    ``_FIGURE_KINDS`` has the owner as its ``source``, because no project knows where it is.
     """
     from tether.project.analysis_sets import OWNER  # noqa: PLC0415
 
@@ -534,6 +552,14 @@ def _record_files(
                 continue
             links = [{"rel": "table", "entry": place, "table": table}]
             add("result_table", file.file, data, file.sha256, links)
+        exported = [
+            ("result_figure", file, {"rel": "figure", "format": fmt})
+            for fmt, file in result.figures.items()
+        ]
+        exported.append(("result_provenance", result.provenance, {"rel": "provenance"}))
+        for kind, file, link in exported:
+            path, links = _place(kind, file.sha256, file.file), (link | {"entry": place},)
+            files.append(PlannedFile(chosen.owner, path, kind, file.size, file.sha256, links))
     for instance, version in chosen.sets.items():
         for ref in version.projects:
             path = members[ref][0]
@@ -586,14 +612,15 @@ def plan_package(
     map_files: Iterable[str | os.PathLike[str]] = (),
     analysis_sets: Iterable[str] = (),
     results: Iterable[str] = (),
+    figure_files: Iterable[str | os.PathLike[str]] = (),
     located: Mapping[tuple[str | os.PathLike[str], str], str | os.PathLike[str]] | None = None,
     download: bool = True,
     cancel: CancelToken | None = None,
 ) -> PackagePlan:
     """Plan the package of ``projects``: each project, its sources and its map files.
 
-    A read: nothing is copied or written. The SHA-256 of each project and of each map file
-    is read now. A source enters with the checksum its project records.
+    A read: nothing is copied or written. The SHA-256 of each project, each map file and each
+    figure file is read now. A source enters with the checksum its project records.
 
     A map file is given in ``map_files``, because a project records only its name and its
     checksum (ADR-0146). Each one must be the map file of a calibration of a project.
@@ -607,6 +634,11 @@ def plan_package(
     of a record is listed in ``missing``. Data that changed since the record was made is in
     ``notes``, and does not stop the package.
 
+    ``figure_files`` gives figure files and provenance files of the exports of ``results``,
+    because a project records only their names and checksums (#2432). The checksum decides
+    which result a file belongs to, and the file enters under the name that the result
+    records. A file of a result that was not given is in ``notes``.
+
     ``located`` maps a project and a source id, the ``project`` and the ``source_id`` of a
     [`MissingSource`][], to the file to use in the place of the path that the project
     records: a source found again on this computer (#952). It is used for that project only,
@@ -614,21 +646,22 @@ def plan_package(
     and nothing here shows that the file is the source; the check of
     [`tether.project.package_check`][] does, by its checksum.
 
-    A project, a source or a map file that cannot be read is listed in ``missing`` with the
-    reason. With ``download=False``, a project or a map file that a cloud provider keeps as a
-    placeholder ([`is_placeholder`][tether.services.movie_locations.is_placeholder]) is not
-    read and is listed in ``placeholders``. A source that is one, or that has a frame file
-    that is one, is listed in ``source_placeholders``, once for each file. The plan never
-    reads a source.
+    A project, a source, a map file or a figure file that cannot be read is listed in
+    ``missing`` with the reason. With ``download=False``, a project, a map file or a figure
+    file that a cloud provider keeps as a placeholder
+    ([`is_placeholder`][tether.services.movie_locations.is_placeholder]) is not read and is
+    listed in ``placeholders``. A source that is one, or that has a frame file that is one, is
+    listed in ``source_placeholders``, once for each file. The plan never reads a source.
 
-    ``cancel`` is asked between the blocks of each project and map file read.
+    ``cancel`` is asked between the blocks of each project, map file and figure file read.
 
     Raises
     ------
     PackageError
-        If no project is given, a map file is the map of no calibration, or no project has
-        a named analysis set or result, or several have it. A map or a record that no
-        project has is not known, and not raised, while a project was not read.
+        If no project is given, a map file is the map of no calibration, a figure file is a
+        file of no result of the package, or no project has a named analysis set or result,
+        or several have it. A file or a record that no project has is not known, and not
+        raised, while a project or a record was not read.
     """
     from tether.imaging.map_asset import project_map_links  # noqa: PLC0415
     from tether.io.movie_identity import frame_files  # noqa: PLC0415
@@ -681,21 +714,29 @@ def plan_package(
             planned.data,
         )
 
-    maps: dict[str, tuple[Path, int]] = {}
-    maps_unread = False
-    # In path order, so that of two map files with the same content the same one is kept.
-    for map_path in sorted({Path(m).absolute() for m in map_files}):
-        if not download and is_placeholder(map_path):
-            placeholders.append(placeholder_text("map file", map_path))
-            maps_unread = True
-            continue
-        try:
-            size, checksum = _sha256(map_path, cancel)
-        except (OSError, ValueError) as exc:
-            missing.append(f"map file: {map_path} cannot be read ({exc})")
-            maps_unread = True
-            continue
-        maps.setdefault(checksum, (map_path, size))
+    def read_given(
+        label: str, given: Iterable[str | os.PathLike[str]]
+    ) -> tuple[dict[str, tuple[Path, int]], bool]:
+        """Return the path and the size of each given file by checksum, and if one was not read."""
+        held: dict[str, tuple[Path, int]] = {}
+        unread = False
+        # In path order, so that of two files with the same content the same one is kept.
+        for path in sorted({Path(p).absolute() for p in given}):
+            if not download and is_placeholder(path):
+                placeholders.append(placeholder_text(label, path))
+                unread = True
+                continue
+            try:
+                size, checksum = _sha256(path, cancel)
+            except (OSError, ValueError) as exc:
+                missing.append(f"{label}: {path} cannot be read ({exc})")
+                unread = True
+                continue
+            held.setdefault(checksum, (path, size))
+        return held, unread
+
+    maps, maps_unread = read_given("map file", map_files)
+    figures, figures_unread = read_given("figure file", figure_files)
     used_maps: set[str] = set()
     places: dict[Path, str] = {}
     movies: dict[str, dict[str, tuple[str, ...]]] = {}
@@ -783,6 +824,8 @@ def plan_package(
             f"{path.name}: its analysis sets and results cannot be read ({unread[path]})"
         )
     notes: list[str] = []
+    used_figures: set[str] = set()
+    records_unread = projects_unread or bool(unread)
     for records, found in zip(chosen, members, strict=True):
         if set(found.values()) - places.keys() or set(records.references) - found.keys():
             continue  # a project of the set was not found or not read; the plan names it
@@ -792,13 +835,34 @@ def plan_package(
             notes += _changes_of(records, found)
         except _PROJECT_ERRORS as exc:
             missing.append(f"{records.owner.name}: a record cannot be read ({exc})")
+            records_unread = True
             continue
         missing += problems
         for planned in record_files:
-            add(planned)
+            if planned.kind not in _FIGURE_KINDS:
+                add(planned)
+            elif held_figure := figures.get(planned.identity):
+                used_figures.add(planned.identity)
+                add(replace(planned, source=held_figure[0], size=held_figure[1]))
+        for result in records.results.values():
+            exported = (*result.figures.values(), result.provenance)
+            if absent := [file.file for file in exported if file.sha256 not in figures]:
+                notes.append(
+                    f"these files of the result {result.version} are not in the package, because "
+                    "they were not given"
+                    + (" or not read" if figures_unread else "")
+                    + f": {', '.join(absent)}"
+                )
     unused = sorted(str(p) for sha, (p, _) in maps.items() if sha not in used_maps)
     if unused and not projects_unread:
         raise PackageError("these map files are the map of no calibration:", unused)
+    unused = sorted(str(p) for sha, (p, _) in figures.items() if sha not in used_figures)
+    if unused and not records_unread:
+        raise PackageError(
+            "no result of the package has a figure file or a provenance file with the SHA-256 "
+            "of these files:",
+            unused,
+        )
     return PackagePlan(
         tuple(files[p] for p in sorted(files)),
         tuple(missing),
@@ -814,11 +878,16 @@ def plan_package(
 
 def _manifest_version(kinds: Iterable[str]) -> int:
     """Return the lowest manifest version that holds entries of ``kinds`` (ADR-0166)."""
-    return 2 if any(kind in _RECORD_KINDS for kind in kinds) else 1
+    found = set(kinds)
+    if found.intersection(_FIGURE_KINDS):
+        return 3
+    return 2 if found.intersection(_RECORD_KINDS) else 1
 
 
-def _readme(paths: Iterable[str], tether_version: str) -> str:
-    folders = sorted({path.split("/", 1)[0] for path in paths})
+def _readme(files: Iterable[PlannedFile], tether_version: str) -> str:
+    kinds = {file.kind for file in files}
+    figures = _README_FIGURES if kinds.intersection(_FIGURE_KINDS) else _README_NO_FIGURES
+    texts = _README_FOLDERS | {"results": _README_FOLDERS["results"] + figures}
     lines = [
         f"This folder is a data package that Tether {tether_version} wrote.",
         "",
@@ -828,7 +897,7 @@ def _readme(paths: Iterable[str], tether_version: str) -> str:
         "first 12 characters of its SHA-256 checksum, under its file name.",
         "",
     ]
-    lines += [f"{folder}/: {_README_FOLDERS[folder]}" for folder in folders]
+    lines += [f"{folder}/: {texts[folder]}" for folder in sorted({_FOLDERS[k] for k in kinds})]
     return "\n".join(lines) + "\n"
 
 
@@ -843,7 +912,7 @@ def shared_bytes(plan: PackagePlan) -> int:
     from tether import __version__  # noqa: PLC0415
 
     version = str(__version__)
-    readme = _readme((f.path for f in plan.files), version)
+    readme = _readme(plan.files, version)
     entries = tuple(
         ManifestEntry(f.path, f.kind, f.size, f.identity or "0" * 64, f.links) for f in plan.files
     )
@@ -929,7 +998,7 @@ def write_package(
         if changed:
             raise PackageError("a source changed since its project recorded it:", changed)
         version = str(__version__)
-        readme = _readme((f.path for f in plan.files), version)
+        readme = _readme(plan.files, version)
         manifest = Manifest(
             _manifest_version(f.kind for f in plan.files),
             created_utc or datetime.now(UTC).isoformat(),
@@ -1042,8 +1111,9 @@ def verify_package(
     (ADR-0153). Each source and each calibration map that a project copy records must be an
     entry. A ``calibration`` link must name a calibration of the project copy that used
     this map file. An analysis set, a result snapshot and a data table must have the
-    checksum and the links that the project copies give them (#1853). An empty result means
-    the package is whole. A read: nothing is written.
+    checksum and the links that the project copies give them (#1853), and so must a figure file
+    and a provenance file (#2432); a result without these files is no problem. An empty result
+    means the package is whole. A read: nothing is written.
 
     ``cancel`` is asked between blocks of each read, the frame files of a ``.vsi`` included.
     ``data`` is the bytes of ``manifest.json`` when the caller has read them already, as for
@@ -1188,7 +1258,8 @@ def _check_records(
 
     The project copies hold the records, so the entries are planned again from the copies: an
     entry must have the checksum and the links of that plan, and each entry of that plan must be
-    in the manifest. ``movies`` holds the [`_movie_sources`][] of each whole project copy.
+    in the manifest, but for a file of ``_FIGURE_KINDS``, which the caller of the plan could
+    leave out (#2432). ``movies`` holds the [`_movie_sources`][] of each whole project copy.
     """
     from tether.project.analysis_sets import (  # noqa: PLC0415
         OWNER,
@@ -1248,6 +1319,8 @@ def _check_records(
             held = expected.setdefault(file.path, (file.kind, file.identity, set()))[2]
             held.update(_link_key(link) for link in file.links)
     for path in sorted(expected.keys() - entries.keys()):
+        if expected[path][0] in _FIGURE_KINDS:
+            continue
         problems.append(f"{path} is a part of a record of the package, but not in the manifest")
     for path, entry in entries.items():
         if path not in expected:

@@ -2511,6 +2511,9 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 The saved file has the mode of any new file under your umask, such as 0644 under umask 022 and
 0600 under umask 077.
 
+The text output and the errors show a character that cannot be printed as text. For example, a
+line break shows as `\n` and the escape character as `\x1b`. The file keeps each name as it is.
+
 **Exit codes:**
 
 - `0`: Tether wrote the file.
@@ -2571,6 +2574,10 @@ Tether checks each series against the project. A series is missing when its proj
 found or when a molecule that it names is not in the project. The application leaves a missing
 series out of the layer list and never draws it.
 
+The text output and the errors show a character that cannot be printed as text. For example, a
+line break shows as `\n` and the escape character as `\x1b`. So a name in a file from another
+person cannot act on the terminal.
+
 **Exit codes:**
 
 - `0`: Tether read the file, and every series can be drawn.
@@ -2629,7 +2636,8 @@ The command follows the rules of the Analyze section:
 - After [`tether finish-curation`](#tether-finish-curation), a series follows its choice for the
   undecided molecules.
 - The rejected molecules are drawn only when the composition was saved with *Leave rejected
-  molecules out of analysis* off.
+  molecules out of analysis* off. Without them, a plot that reads a model is refused when a
+  series has no molecule left. The message names the series.
 
 There are two differences, because no person sees what a script draws:
 
@@ -4557,6 +4565,8 @@ These rules apply to all the forms:
   package. `tether package create` refuses a package that is not complete and writes nothing.
 - **Give the map files.** A project records only the name and the checksum of each map file
   that its calibration used. Give each map file with `--map`.
+- **Give the figure files.** A project records only the name, the size and the checksum of each
+  figure file of a result. To put these files in the package, give each one with `--figure`.
 - **A recipe can run each form.** A `package check` or `package verify` step that finds a
   problem fails, for the reason that the form exits `3`.
 
@@ -4569,7 +4579,7 @@ records no checksum, is refused, and nothing is written.
 
 ```text
 tether package create [-h] -o OUTPUT [--map FILE] [--analysis-set SET/vN] [--result N]
-                      [--download] project [project ...]
+                      [--figure FILE] [--download] project [project ...]
 ```
 
 | Argument | Default | Meaning |
@@ -4579,6 +4589,7 @@ tether package create [-h] -o OUTPUT [--map FILE] [--analysis-set SET/vN] [--res
 | `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
 | `--analysis-set SET/vN` | none | Also put version `N` of the analysis set `SET` in the package. `SET` is its name or its id. Give the option once for each version. |
 | `--result N` | none | Also put result snapshot `N` in the package, by its number or its id. Give the option once for each result. |
+| `--figure FILE` | none | A figure file or the provenance file that the export of a result of the package wrote. Give the option once for each file. |
 | `--download` | off | Also read each file that a cloud provider keeps as a placeholder. The read downloads the file. |
 
 The output gives the folder, the number of files, the bytes and the SHA-256 of `manifest.json`.
@@ -4598,7 +4609,7 @@ sources of that project ([#2204](https://github.com/bioedca/tether/issues/2204))
 [analysis set](reference/tether-format.md#analysis-sets), or a result snapshot with its data
 tables and its analysis set. Give the project that stores it. Tether then adds each project that
 takes part in the set, from the path that the first project records. If a project moved, give its
-new path as a `project` too. The figure files are not in the package.
+new path as a `project` too.
 
 Tether refuses a project that does not have each molecule, each movie and each data table of the
 record. A copy of some molecules is such a project. The output has a `note` line when the data
@@ -4606,13 +4617,24 @@ changed after the set was frozen, or when the result is stale. A note does not s
 In a recipe step, the fields are `analysis_sets` and `results`
 ([#1853](https://github.com/bioedca/tether/issues/1853)).
 
+**Figure files.** A project does not hold the figure files of a result, nor the
+`.provenance.json` file of its export. To put them in the package, give each one with `--figure`.
+Tether compares the SHA-256 of the file with the checksums of the results of the package. So you
+can move or rename the file, but not change it. In the package, the file has the name that the
+export gave it, and a link to its result.
+
+Tether refuses a file with another checksum, and the message names the file. A `note` line names
+each file of a result that you did not give, and the package is still written. In a recipe step,
+the field is `figure_files` ([#2432](https://github.com/bioedca/tether/issues/2432)).
+
 **Exit codes:**
 
 - `0`: Tether wrote the package.
 - `1`: the package could not be written. Tether removes the part that it wrote.
 - `2`: bad command-line arguments, a folder that exists, a project that is not readable, or a
   package that is not complete. Also a cloud placeholder without `--download`. Also an analysis
-  set or a result that no given project has. Nothing was written.
+  set or a result that no given project has. Also a file for `--figure` that no result of the
+  package records. Nothing was written.
 
 ### Example — write the package of two projects
 
@@ -4625,8 +4647,8 @@ Wrote the package exp-package: 9 files, 3214800640 bytes
 ### Example — write the package of a result
 
 ```console
-$ tether package create day1.tether --result 3 -o result-package
-Wrote the package result-package: 12 files, 3215210496 bytes
+$ tether package create day1.tether --result 3 --figure fig2.pdf --figure fig2.provenance.json -o result-package
+Wrote the package result-package: 14 files, 3215312896 bytes
   manifest SHA-256: 1c0f5a7e9b3d2468ace013579bdf02468ace13579bdf02468ace013579bdf024
 ```
 
@@ -4638,8 +4660,9 @@ of files with the limits of one Zenodo record, and says what to do above a limit
 not divide one data set over several records. The check writes only its report.
 
 ```text
-tether package check [-h] [--map FILE] [--analysis-set SET/vN] [--result N] [--download]
-                     [--report FILE] [--json] project [project ...]
+tether package check [-h] [--map FILE] [--analysis-set SET/vN] [--result N]
+                     [--figure FILE] [--download] [--report FILE] [--json]
+                     project [project ...]
 ```
 
 | Argument | Default | Meaning |
@@ -4648,6 +4671,7 @@ tether package check [-h] [--map FILE] [--analysis-set SET/vN] [--result N] [--d
 | `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
 | `--analysis-set SET/vN` | none | Also put version `N` of the analysis set `SET` in the package. `SET` is its name or its id. Give the option once for each version. |
 | `--result N` | none | Also put result snapshot `N` in the package, by its number or its id. Give the option once for each result. |
+| `--figure FILE` | none | A figure file or the provenance file that the export of a result of the package wrote. Give the option once for each file. |
 | `--download` | off | Also read each file that a cloud provider keeps as a placeholder. The read downloads the file. |
 | `--report FILE` | none | Write the JSON report to `FILE`. |
 | `--json` | off | Print the JSON report instead of the text lines. |
@@ -4667,9 +4691,13 @@ not read either: without `--download`, the check refuses that path for `--report
 
 **Changed data.** The text has a `note` line when the data changed after an analysis set was
 frozen, or when a result is stale. In the JSON report, the field `notes` lists these notes. The
-list is empty when nothing changed. A note does not stop the package and does not change the exit
-code
+list is empty when nothing changed and each file of each result was given. A note does not stop
+the package and does not change the exit code
 ([#2431](https://github.com/bioedca/tether/issues/2431)).
+
+**Figure files.** The check takes the same `--figure` files as
+[`tether package create`](#tether-package-create). Each file of a result that you did not give is
+in a `note` line too ([#2432](https://github.com/bioedca/tether/issues/2432)).
 
 **The limits are an estimate.** Tether compares the package with the limits that Zenodo
 documented on the date in the output. Zenodo can change them, and your draft can have more
@@ -4681,7 +4709,8 @@ storage. The check does not read the storage of a draft.
   limit also exits `0`, and the output gives the advice.
 - `1`: the report could not be written.
 - `2`: bad command-line arguments, or a map file that is the map of no calibration. Also an
-  analysis set or a result that no given project has. Also a report path that names an existing
+  analysis set or a result that no given project has. Also a file for `--figure` that no result of
+  the package records. Also a report path that names an existing
   file other than an earlier report.
 - `3`: a file is missing, cannot be read or is a placeholder that was not read. Also a source
   that has no recorded checksum or another checksum.
@@ -4691,7 +4720,7 @@ storage. The check does not read the storage of a draft.
 Read a written package again. Tether reads `manifest.json`, then compares the size and the
 SHA-256 of each file with the manifest. It also compares the links of each file with the project
 copies in the package. An analysis set, a result and a data table must be the ones that the copies
-store. It writes nothing.
+store. A figure file must have the checksum that its result records. It writes nothing.
 
 ```text
 tether package verify [-h] [--json] package
