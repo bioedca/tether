@@ -4047,18 +4047,23 @@ tether scan report [-h] -o FILE [--set-version N] [--condition NAME] [--json]
 |---|---|---|
 | `project` | *(required)* | The `.tether` project that stores the set. |
 | `analysis_set` | *(required)* | The name or the id of the set. |
-| `-o FILE`, `--output FILE` | *(required)* | The report to write. The name must end in `.json`. |
+| `-o FILE`, `--output FILE` | *(required)* | The report to write. The name must end in `.json`. A PNG image goes beside it. |
 | `--set-version N` | the latest | Refuse unless N is the latest version of the set. |
 | `--condition NAME` | the whole version | The fits of this condition, by its label, its condition ID or its condition group. |
 | `--json` | off | Print one JSON document in place of the text. |
 
 The report holds each candidate that a person can choose from, with its score, its rank, its states
-and its marks. It is the file that `tether scan select` writes, but with no selected fit. The
-command does not write the project.
+and its marks. Each state has its mean E, its standard deviation and its population. The value
+`sd_source` says where the standard deviations come from: the model, or the frames of each state.
+It is the file that `tether scan select` writes, but with no selected fit. The command does not
+write the project.
 
-Tether never replaces a report, because it can be the evidence of an approval. When the file is
-there, the new report gets the next free name, such as `fits-2.json`. When that file already holds
-the same comparison, Tether writes nothing and prints its name.
+Beside the JSON file, Tether writes a PNG image with the same name, such as `fits.png`. It shows the
+data of each candidate with its states, and the score against the number of states for each group.
+
+Tether never replaces a report, because it can be the evidence of an approval. When one of the two
+files is there, the new report gets the next free name, such as `fits-2.json` and `fits-2.png`. When
+the files already hold the same comparison, Tether writes nothing and prints the name.
 
 ## `tether scan select`
 
@@ -4073,7 +4078,7 @@ tether scan select [-h] --report FILE [--set-version N] [--condition NAME]
 | `project` | *(required)* | The `.tether` project that stores the set. |
 | `analysis_set` | *(required)* | The name or the id of the set. |
 | `candidate` | *(required)* | The name of the candidate, as `tether scan list` prints it. |
-| `--report FILE` | *(required)* | The report to write as the evidence. The name must end in `.json`. |
+| `--report FILE` | *(required)* | The report to write as the evidence. The name must end in `.json`. A PNG image goes beside it. |
 | `--set-version N` | the latest | Refuse unless N is the latest version of the set. |
 | `--condition NAME` | the whole version | The fits of this condition, by its label, its condition ID or its condition group. |
 | `--by NAME` | your login name | The name of the person who selects the fit. |
@@ -4082,7 +4087,7 @@ tether scan select [-h] --report FILE [--set-version N] [--condition NAME]
 The candidate becomes the [active fit](reference/tether-format.md#active-fits) of the version, or of
 one condition of it. The selection is the approval step `fit.select`
 ([ADR-0102](adr/0102-a-batch-run-stops-at-an-approval-step-or-applies-a-recipe-policy.md)). So the
-project records the name of the person and the checksum of the report.
+project records the name of the person and the checksums of the report and of its PNG image.
 
 Another selection for the same version and condition replaces the active fit. The earlier candidate
 stays. Each result that was made from it becomes stale. The command holds the lock of the project

@@ -12,8 +12,8 @@ side with no rank between them, and [`rank`][] refuses to rank them.
 * a person names the candidate, one that is not stale;
 * a recipe names a policy. ``best-score`` takes the best score of one family, and ``model`` the
   fit of one family with a given number of states. With no policy the run stops;
-* each selection has its evidence: the command writes the comparison to a JSON report, and the
-  approval records its checksum.
+* each selection has its evidence: the command writes the comparison to a JSON report, with its
+  figures in a PNG beside it, and the approval records the checksum of both.
 
 The commands are ``scan list`` ([`run_list`][]), ``scan report`` ([`run_report`][], the same
 comparison with no selection) and ``scan select`` ([`select`][]) (#944).
@@ -148,6 +148,9 @@ class ListFitsRequest(Request):
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class ReportFitsRequest(ListFitsRequest):
     """Write the comparison of the fits that a person can select from, and select none.
+
+    The report is the JSON file ``report`` and a PNG beside it with the same name. The PNG has
+    the scores against the state count, and the histogram of each fit with its states.
 
     The fields are those of [`SelectFitRequest`][]. When the same comparison is at ``report``
     already, that file stays and no new one is written.
@@ -322,7 +325,7 @@ def run_report(request: ReportFitsRequest) -> FitReportResult:
 
     path = _open(request.project).path
     fits = _candidates_of(request, path)[3]
-    return FitReportResult(path, fits, _write_report(request, fits, "").path)
+    return FitReportResult(path, fits, _write_report(request, path, fits, "").path)
 
 
 # --- the selection ------------------------------------------------------------------------------
@@ -425,12 +428,21 @@ class _Report:
 
     path: Path
     content: bytes
+    image: bytes
 
     def is_here(self) -> bool:
         try:
-            return self.path.read_bytes() == self.content
+            return (
+                self.path.read_bytes() == self.content
+                and self.path.with_suffix(".png").read_bytes() == self.image
+            )
         except OSError:
             return False
+
+    def remove(self) -> None:
+        """Remove both files of a report that is the evidence of nothing."""
+        for path in (self.path, self.path.with_suffix(".png")):
+            path.unlink(missing_ok=True)
 
     def require(self) -> None:
         """Refuse to store a selection whose evidence is not this report any more."""
@@ -456,19 +468,21 @@ def _place_of(report: Path, content: bytes) -> tuple[Path, bool]:
     A file that is there is never replaced, because it can be the evidence of an approval, also
     of one in another project. A stopped run that finds its own comparison there uses that file,
     so a run that stops again leaves no new one. A selection always has a report of its own.
+    An image with the name of the report is never replaced either.
     """
     wanted = _comparison(content)
     stopped = wanted is not None and wanted["selected"] is None
     path, n = report, 1
-    while path.exists():
-        try:
-            earlier = _comparison(path.read_bytes())
-        except OSError as exc:
-            raise CommandFailed(f"cannot check the report {path}: {exc}") from exc
-        if earlier is None and path == report:
-            raise RequestRefused(f"{path.name} exists and is not a comparison of fits")
-        if stopped and earlier == wanted:
-            return path, True
+    while path.exists() or path.with_suffix(".png").exists():
+        if path.exists():
+            try:
+                earlier = _comparison(path.read_bytes())
+            except OSError as exc:
+                raise CommandFailed(f"cannot check the report {path}: {exc}") from exc
+            if earlier is None and path == report:
+                raise RequestRefused(f"{path.name} exists and is not a comparison of fits")
+            if stopped and earlier == wanted and path.with_suffix(".png").exists():
+                return path, True
         n += 1
         path = report.with_name(f"{report.stem}-{n}{report.suffix}")
     return path, False
@@ -494,6 +508,8 @@ def fit_document(fit: ComparedFit) -> dict[str, Any]:
         "parity": fit.parity,
         "stale": list(fit.stale),
         "means": [_finite(v) for v in states.means],
+        "sds": [_finite(v) for v in states.sds],
+        "sd_source": states.sd_source,
         "populations": [_finite(v) for v in states.populations],
         "n_molecules": states.n_molecules,
         "seed": candidate.facts.seed,
@@ -501,10 +517,17 @@ def fit_document(fit: ComparedFit) -> dict[str, Any]:
 
 
 def _write_report(
-    request: SelectFitRequest | ReportFitsRequest, fits: Sequence[ComparedFit], chosen: str
+    request: SelectFitRequest | ReportFitsRequest,
+    project: Path,
+    fits: Sequence[ComparedFit],
+    chosen: str,
 ) -> _Report:
-    """Write the comparison that a selection is based on; it names no folder and no person."""
+    """Write the comparison that a selection is based on, and its figures in a PNG beside it.
+
+    Neither file names a folder or a person.
+    """
     from tether.project.jobs import _app_version, _now
+    from tether.services.scan_report import report_png
 
     asked = Path(request.report)
     if asked.suffix.lower() != ".json":
@@ -525,18 +548,27 @@ def _write_report(
     content = (json.dumps(document, indent=2) + "\n").encode()
     with _REPORT_LOCK:
         path, there = _place_of(asked, content)
+        picture = path.with_suffix(".png")
         try:
             if there:
-                return _Report(path, path.read_bytes())
+                return _Report(path, path.read_bytes(), picture.read_bytes())
+            image = report_png(project, fits, chosen)
             with path.open("xb") as fh:  # refused when another process made the file now
                 fh.write(content)
+            try:
+                with picture.open("xb") as fh:
+                    fh.write(image)
+            except OSError:
+                path.unlink(missing_ok=True)
+                raise
         except OSError as exc:
             raise CommandFailed(f"cannot write the report {path}: {exc}") from exc
-    return _Report(path, content)
+    return _Report(path, content, image)
 
 
 def _gate_choice(
     request: SelectFitRequest,
+    path: Path,
     fits: Sequence[ComparedFit],
     subject: str,
     gate: ApprovalGate,
@@ -547,7 +579,7 @@ def _gate_choice(
 
     policy = gate.step.policy
     if policy is None or policy.step != FIT_SELECT:
-        report = _write_report(request, fits, "").path
+        report = _write_report(request, path, fits, "").path
         why = "the recipe has no policy for it, and a person must select one of the fits"
         raise ApprovalStop(
             FIT_SELECT, subject, project=request.project, report=str(report), reason=why
@@ -557,7 +589,7 @@ def _gate_choice(
         return name, policy
     if policy.otherwise == "fail":
         raise CommandFailed(f"{why} ({FIT_SELECT} otherwise: fail)")
-    report = _write_report(request, fits, "").path
+    report = _write_report(request, path, fits, "").path
     raise ApprovalStop(FIT_SELECT, subject, project=request.project, report=str(report), reason=why)
 
 
@@ -600,13 +632,13 @@ def _select(
         if active is not None and any(f.active and not f.stale for f in fits):
             return SelectFitResult(project.path, active, fits, selected=False)
         subject = selection_subject(set_id, version, part)
-        name, policy = _gate_choice(request, fits, subject, approvals)
+        name, policy = _gate_choice(request, project.path, fits, subject, approvals)
         actor = policy.text
         recipe = {
             "recipe_sha256": approvals.recipe.sha256,
             "recipe_version": approvals.recipe.version,
         }
-    report = _write_report(request, fits, name)
+    report = _write_report(request, project.path, fits, name)
     try:
         active = select_active_fit(
             project,
@@ -619,7 +651,7 @@ def _select(
         )
     except (LockError, OSError, ValueError, KeyError) as exc:
         if report.is_here():  # it is the evidence of nothing
-            report.path.unlink(missing_ok=True)
+            report.remove()
         raise CommandFailed(f"the active fit was not stored: {exc}") from exc
     after = tuple(dataclasses.replace(f, active=f.name == name) for f in fits)
     return SelectFitResult(project.path, active, after, report=report.path)
