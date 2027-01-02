@@ -348,7 +348,7 @@ _NOTHING_TO_DRAW = "give this plot nothing to draw"
 
 #: The plots whose population function reads only the molecules the model was fitted on: a
 #: molecule with no fit in the model is left out of them (the model-Gaussian overlay's
-#: histogram reads every molecule, so it is not one).
+#: histogram does so only with its setting ``only_fitted``, so it is not one).
 _FITTED_ONLY = frozenset(
     spec.id for spec in PLOTS if spec.needs_model and spec.id != "population_model_gaussian_overlay"
 )
@@ -3043,6 +3043,8 @@ class AnalysisSection:
             for widget, was in zip(blocked, previous, strict=True):
                 widget.blockSignals(was)
         self._settings[spec.id] = dict(composition.settings)
+        if self._settings[spec.id].get("only_fitted"):
+            del self._settings[spec.id]["only_fitted"]  # the default of the plot (#2638)
         self._hidden_footers.pop(spec.id, None)
         self._default_layer = False
         self._layers.clear()
@@ -3379,7 +3381,8 @@ class AnalysisSection:
         names = {s.label: s.model.name if s.model else None for s in self._series}
         if not self._per_layer or not spec.needs_model:
             names = dict.fromkeys(names, self.model_name)
-        fitted = outcome.drawn and spec.id in _FITTED_ONLY and None not in names.values()
+        only_fitted = spec.id in _FITTED_ONLY or outcome.settings.get("only_fitted", False)
+        fitted = outcome.drawn and only_fitted and None not in names.values()
         rows_of = {
             name: self._layer_rows(name if spec.needs_model else None, strict=fitted)
             for name in dict.fromkeys(names.values())

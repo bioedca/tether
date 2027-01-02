@@ -18,6 +18,7 @@ check the acceptance criteria of #1438 on the record and its two service command
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import numpy as np
@@ -1924,6 +1925,68 @@ def test_a_composition_with_no_error_bars_keeps_its_lower_version(modelled, tmp_
     data = json.loads(out.read_text(encoding="utf-8"))
     assert (data["version"], data["parameters"]["settings"]) == (4, {"bins": 20})
     assert run(OpenCompositionRequest(path=str(out))).composition == saved
+
+
+# --- the molecules under the model Gaussians (#2638, format version 11) ------------------
+
+OVERLAY = "population_model_gaussian_overlay"
+
+
+def test_a_new_composition_of_the_gaussians_says_that_it_counts_the_fitted_molecules(
+    modelled, tmp_path
+) -> None:
+    project, keys = modelled
+    out = tmp_path / "new.json"
+    saved = _save(out, project, _two(project, keys), plot=OVERLAY, model=MODEL)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == 11 == COMPOSITION_VERSION
+    assert data["parameters"]["settings"] == {"only_fitted": True}
+    assert run(OpenCompositionRequest(path=str(out))).composition == saved.composition
+
+    def refused(message: str, settings, **changes) -> None:
+        parameters = {**data["parameters"], "settings": settings}
+        with pytest.raises(ValueError, match=message):
+            PlotComposition.from_dict({**data, **changes, "parameters": parameters})
+
+    refused(
+        "version 10 composition has no setting 'only_fitted'", {"only_fitted": True}, version=10
+    )
+    refused("missing the setting 'only_fitted'", {})
+    refused("takes no setting 'only_fitted'", {"only_fitted": True}, plot=PLOT)
+
+
+@pytest.mark.parametrize(
+    ("fields", "version"), [({}, 8), ({"settings": (("intervals", True),)}, 9)]
+)
+def test_an_older_composition_of_the_gaussians_counts_each_molecule_and_keeps_its_version(
+    modelled, tmp_path, fields, version
+) -> None:
+    from tether.services.plots import LayerModel
+
+    project, _keys = modelled
+    new = _save(tmp_path / "new.json", project, ["all"], plot=OVERLAY, model=MODEL).composition
+    data = dataclasses.replace(new, **fields).to_dict()
+    del data["parameters"]["settings"]["only_fitted"]
+    data["version"] = version
+    for entry in data["series"]:
+        del entry["model"]
+    old = PlotComposition.from_dict(data)
+    assert dict(old.settings) == {**dict(fields.get("settings", ())), "only_fitted": False}
+    assert old.to_dict() == data  # so an older Tether still opens it
+    again = _save(
+        tmp_path / "old.json",
+        project,
+        ["all"],
+        plot=OVERLAY,
+        model=MODEL,
+        settings=tuple(f"{k}={json.dumps(v)}" for k, v in old.settings),
+    )
+    assert again.composition == old
+    # A layer with its own model never counts a molecule that the model lacks (#2225).
+    own = dataclasses.replace(
+        old, series=(PlotSeries("a", model=LayerModel(MODEL)),), model_name=None, fit=None
+    )
+    assert "only_fitted" not in dict(own.settings) and own.to_dict()["version"] == 10
 
 
 # --- names that hold characters that cannot be printed (#2626) ---------------------------
