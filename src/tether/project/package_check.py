@@ -29,7 +29,8 @@
   than one record can get, to keep it on this computer and ask Zenodo support or use
   another repository.
 * **Notes.** The notes of the plan say what changed since an analysis set was frozen or a
-  result was exported. They do not stop the package (#2431).
+  result was exported, and which figure files of a result were not given (#2432). They do
+  not stop the package (#2431).
 
 [`PackageCheck.to_json`][] gives the result and the advice as one JSON report. The report
 holds local paths of this computer, so it is not a file of the package.
@@ -154,14 +155,14 @@ class PackageCheck:
     ``wrong_checksum`` each file that is not the one its project records or that changed
     during the check. ``placeholders`` names each file that was not read because a cloud
     provider keeps its data, with the bytes that its read downloads. ``notes`` says what
-    changed since an analysis set was frozen or a result was exported
-    (``PackagePlan.notes``); a note does not make a package not ready. ``size`` and
-    ``files`` count the files that were found, ``manifest.json`` and ``README.txt``
-    included; a project or a map file that was not read is not counted. ``inputs`` holds the
-    projects and map files that were given and each source that was found (a source that
-    shares its entry with another one, and a source with no recorded checksum with its frame
-    files, included). It is not in the report; a writer of the report uses it to refuse to
-    replace an input.
+    changed since an analysis set was frozen or a result was exported, and which figure files
+    of a result were not given (``PackagePlan.notes``); a note does not make a package not
+    ready. ``size`` and ``files`` count the files that were found, ``manifest.json`` and
+    ``README.txt`` included; a project, a map file or a figure file that was not read is not
+    counted. ``inputs`` holds the projects, map files and figure files that were given and each
+    source that was found (a source that shares its entry with another one, and a source with no
+    recorded checksum with its frame files, included). It is not in the report; a writer of the
+    report uses it to refuse to replace an input.
     """
 
     checked_utc: str
@@ -303,6 +304,7 @@ def check_package(
     map_files: Iterable[str | os.PathLike[str]] = (),
     analysis_sets: Iterable[str] = (),
     results: Iterable[str] = (),
+    figure_files: Iterable[str | os.PathLike[str]] = (),
     located: Mapping[tuple[str | os.PathLike[str], str], str | os.PathLike[str]] | None = None,
     download: bool = False,
     limits: RecordLimits = ZENODO_RECORD_LIMITS,
@@ -313,10 +315,10 @@ def check_package(
     """Check the package of ``projects`` before it is written or uploaded (FR-DEPOSIT-2).
 
     The plan is [`plan_package`][tether.project.package.plan_package] with ``map_files``,
-    ``analysis_sets``, ``results`` (#1853) and ``located`` (the project and the source id of a
-    [`MissingSource`][tether.project.package.MissingSource], and the file found again for
-    it). Each source of the plan is then read once with the link-again step of #638,
-    [`check_relocated`][tether.services.movie_locations.check_relocated], against the
+    ``analysis_sets``, ``results`` (#1853), ``figure_files`` (#2432) and ``located`` (the
+    project and the source id of a [`MissingSource`][tether.project.package.MissingSource], and
+    the file found again for it). Each source of the plan is then read once with the link-again
+    step of #638, [`check_relocated`][tether.services.movie_locations.check_relocated], against the
     checksum that its project records; a source that shares its entry with another one
     (``PackagePlan.duplicates``) is read too. A source whose read gives another number of bytes
     than the plan is listed as changed, so the size of a result with no such source is the
@@ -354,12 +356,13 @@ def check_package(
 
     if cancel is not None:
         cancel.raise_if_cancelled()
-    projects, map_files = tuple(projects), tuple(map_files)
+    projects, map_files, figure_files = tuple(projects), tuple(map_files), tuple(figure_files)
     plan = plan_package(
         projects,
         map_files=map_files,
         analysis_sets=analysis_sets,
         results=results,
+        figure_files=figure_files,
         located=located,
         download=download,
         cancel=cancel,
@@ -415,7 +418,7 @@ def check_package(
         files=len(plan.files) + _SHARED_FILES,
         limits=limits,
         inputs=(
-            *(Path(p).absolute() for p in (*projects, *map_files)),
+            *(Path(p).absolute() for p in (*projects, *map_files, *figure_files)),
             *(f.source for f in (*plan.files, *plan.duplicates)),
             *plan.unverified_sources,
         ),

@@ -409,8 +409,27 @@ zensical serve                            # live preview at http://localhost:800
 ```
 
 `scripts/docs_prebuild.py` writes the files that the build needs, and then it runs
-`zensical build --strict`. Run the script one time before `zensical serve`. Without these files,
-the build stops.
+`zensical build --strict`. Run `python scripts/docs_prebuild.py` before a direct `zensical build` or
+`zensical serve`. Without these files, the build stops.
+
+The build and the preview also stop when a source of these files has changed since. The sources are
+`CITATION.cff`, `schema/schema_frozen.json` and `scripts/docs_citation_hook.py`. The message names
+the script. Run the script again, and then start the build or the preview again.
+
+A release build sets `TETHER_DOCS_SOURCE_TAG`. The script then points the source links of the pages
+at that tag. At its end, `--build` puts the pages back. Commit your own edits under `docs/` before
+you make a release build on your computer.
+
+If a release build is killed, the pages stay on the tag. A later build does not move them back.
+Put them back yourself:
+
+```bash
+git diff -- docs      # shows what differs from the last commit
+git checkout -- docs  # puts the pages back, and discards each uncommitted edit under docs/
+```
+
+If `docs/` holds edits that you did not commit, do not run the second command. Change the tag in
+the links back to `main` by hand.
 
 `requirements-docs.txt` is the **only** pin of the docs toolchain. `pyproject.toml` has no `docs`
 extra, so do not reach for `pip install -e .[docs]`.

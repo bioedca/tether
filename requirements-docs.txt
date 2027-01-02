@@ -7,10 +7,10 @@
 # identical toolchain (pin-and-hold, PRD §4.1; ADR-0161, contract item 7). Bump deliberately
 # (Dependabot pip watches "/"), re-verifying the strict build on the new versions.
 #
-# The generator and its theme (ADR-0161). zensical-ui is the theme package that zensical asks
-# for without a version bound, so it is pinned here too.
-zensical==0.1.4
-zensical-ui==0.0.44
+# The generator and its theme (ADR-0161). Each zensical asks for one exact version of its theme
+# package, zensical-ui, so the two pins move together.
+zensical==0.1.8
+zensical-ui==0.0.47
 # The versioned deploy: the fork of mike that the Zensical team keeps. It runs `zensical build` in
 # place of `mkdocs build`. It is not on PyPI, so it is pinned at a full commit of its Git
 # repository (version 2.2.0+zensical-0.1.0, ADR-0161). Dependabot does not update a pin of this
@@ -18,18 +18,20 @@ zensical-ui==0.0.44
 mike @ git+https://github.com/squidfunk/mike.git@2d4ad799442f4592db8ad53b179bfb33db8c69ac
 # The renderer Zensical resolves (it asks only for >=3.7). Pinned because the docs guards
 # model its exact parse: tests/test_docs_links.py and tests/test_docs_examples.py follow
-# 3.11.4 and their parity tests assert this version (#1013). Bump with the model.
+# 3.11.4 and their parity tests assert this version (#1013). Bump with the model. Held at 3.11.4
+# while 3.11.5 is out: it rewrote the code-span search that the model copies, so the guards must
+# be ported first (#2708).
 markdown==3.11.4
 # The package of the pymdownx extensions that mkdocs.yml names (superfences and tabbed).
 # zensical installs it already and asks for it with no version bound, so the pin adds no package.
 # Pinned because tests/test_docs_links.py models the two at this version and asserts it (#186).
-pymdown-extensions==13.1.2
+pymdown-extensions==14.0.1
 # The API reference generator (#179, ADR-0093, ADR-0111). Griffe reads src/ statically and
 # never imports tether, so these four need no part of the conda stack.
 mkdocstrings[python]==1.0.8
-mkdocstrings-python==2.0.11
+mkdocstrings-python==2.0.12
 mkdocs-autorefs==1.4.5
-griffelib==2.4.1
+griffelib==2.5.0
 # mkdocstrings and mkdocs-autorefs import MkDocs, and Zensical loads them for the API reference
 # (ADR-0161, contract item 8). The build itself is Zensical's; this pin holds the version of the
 # library those two import, as before the switch.

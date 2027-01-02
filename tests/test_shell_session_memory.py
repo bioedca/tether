@@ -20,6 +20,8 @@ import pytest
 
 pytest.importorskip("h5py")
 
+from tether.gui import screens  # noqa: E402
+
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 pytestmark = [
     pytest.mark.gui,
@@ -179,7 +181,11 @@ def test_the_layout_is_restored_and_reset_layout_returns_the_default(
         QtWidgets.QStyle.PixelMetric.PM_TitleBarHeight, None, first.window
     )
     frame = first.window.frameGeometry().size() - first.window.size()
-    room = first.window.screen().availableGeometry().size() - frame - QtCore.QSize(3, 3 + title)
+    room = (
+        screens.screen_of(first.window).availableGeometry().size()
+        - frame
+        - QtCore.QSize(3, 3 + title)
+    )
     width = min(default_size.width() + 120, room.width())
     if width <= default_size.width():
         # The default window may already fill that screen, its docks widened (#1933).
@@ -224,11 +230,12 @@ def screen_size(monkeypatch):
 def _first_width(shell, screen_width: int) -> int:
     """The width of a first start: 80 % of the screen, at most the cap, and as much more as the
     section bar and the docks of Curate need, as far as the screen allows (#1930, #2144)."""
-    from tether.gui.shell import _FIRST_SIZE_CAP, _FRAME_ROOM
+    from tether.gui.screens import FRAME_ROOM
+    from tether.gui.shell import _FIRST_SIZE_CAP
 
     share = min(int(0.8 * screen_width), _FIRST_SIZE_CAP[0])
     need = max(share, shell.section_bar.sizeHint().width(), shell._curate_need)
-    return max(min(need, screen_width - _FRAME_ROOM[0]), shell.window.minimumSizeHint().width())
+    return max(min(need, screen_width - FRAME_ROOM[0]), shell.window.minimumSizeHint().width())
 
 
 @pytest.mark.parametrize("screen", [(1280, 720), (1920, 1040), (3840, 2120)])
@@ -326,11 +333,11 @@ def usable_area(monkeypatch):
     """A screen whose usable area starts below and right of its corner, as beside a taskbar."""
     from types import SimpleNamespace
 
-    from pyqtgraph.Qt import QtCore, QtWidgets
+    from pyqtgraph.Qt import QtCore
 
     area = QtCore.QRect(60, 57, 1920, 1023)
     screen = SimpleNamespace(availableGeometry=lambda: QtCore.QRect(area))
-    monkeypatch.setattr(QtWidgets.QMainWindow, "screen", lambda _window: screen)
+    monkeypatch.setattr(screens, "screen_of", lambda _window: screen)
     return area
 
 
@@ -343,9 +350,9 @@ def test_the_first_geometry_has_a_place_before_the_window_shows(launch, usable_a
     assert not window.isVisible()
     assert window.testAttribute(QtCore.Qt.WidgetAttribute.WA_Moved)
 
-    from tether.gui.shell import _FRAME_ROOM
+    from tether.gui.screens import FRAME_ROOM
 
-    frame = QtCore.QRect(window.pos(), window.size() + QtCore.QSize(*_FRAME_ROOM))
+    frame = QtCore.QRect(window.pos(), window.size() + QtCore.QSize(*FRAME_ROOM))
     assert usable_area.contains(frame), (usable_area, frame)
     # In the middle, to a pixel.
     assert abs((frame.center() - usable_area.center()).x()) <= 1
@@ -374,7 +381,7 @@ def two_screens(monkeypatch, qapp):
     wait before a test moves the window (#2556). ``real_wait`` gives it the wait of Tether."""
     from types import SimpleNamespace
 
-    from pyqtgraph.Qt import QtCore, QtWidgets
+    from pyqtgraph.Qt import QtCore, QtGui
 
     from tether.gui import shell as shell_module
 
@@ -386,21 +393,20 @@ def two_screens(monkeypatch, qapp):
             availableGeometry=lambda: QtCore.QRect(*area), devicePixelRatio=lambda: scale
         )
 
-    screens = SimpleNamespace(
+    both = SimpleNamespace(
         large=_screen((0, 0, 1920, 1080), 1.0), small=_screen((1920, 0, 1366, 768), 2.0)
     )
-    screens.now = screens.large
-    monkeypatch.setattr(QtWidgets.QMainWindow, "screen", lambda _window: screens.now)
+    both.now = both.large
+    monkeypatch.setattr(screens, "screen_of", lambda _window: both.now)
 
     def _go_to(window, screen) -> None:
-        screens.now = screen
-        handle = window.windowHandle()
-        handle.screenChanged.emit(handle.screen())
+        both.now = screen
+        window.windowHandle().screenChanged.emit(QtGui.QGuiApplication.primaryScreen())
         _settle(qapp)
 
-    screens.go_to = _go_to
-    screens.real_wait = lambda: monkeypatch.setattr(shell_module, "_FIRST_SCREEN_MS", real_wait)
-    return screens
+    both.go_to = _go_to
+    both.real_wait = lambda: monkeypatch.setattr(shell_module, "_FIRST_SCREEN_MS", real_wait)
+    return both
 
 
 def _first_size_on(launch, two_screens, screen, folder: Path):
@@ -1252,10 +1258,10 @@ def test_a_layout_off_every_screen_falls_back_to_the_default(launch, qapp) -> No
     first = launch()
     _move_browser_right_and_maximize(first, qapp)
     first.window.showNormal()
-    screens = first.window.screen().virtualGeometry()
-    first.window.move(screens.right() + 5000, screens.bottom() + 5000)
+    desktop = screens.screen_of(first.window).virtualGeometry()
+    first.window.move(desktop.right() + 5000, desktop.bottom() + 5000)
     _settle(qapp)
-    assert not first.window.frameGeometry().intersects(screens)
+    assert not first.window.frameGeometry().intersects(desktop)
     first.close()
 
     second = launch()

@@ -14,15 +14,15 @@ Tether takes you from a raw TIRF movie to curated, corrected and idealized smFRE
 It keeps the link between each trace and the pixels that it came from. Tether is a
 cross-platform suite for the Mondragón Lab (Northwestern University).
 
-Today the desktop application opens a project and curates its traces. It idealizes one trace
-at a time, and it hands traces to tMAVEN and back. It also imports Deep-LASI files and draws a
-population plots. Extraction runs from the command line. There, `tether batch` also applies
-the corrections and idealizes every molecule.
+Today the desktop application extracts traces from your movies, one movie at a time or many in
+a queue. It curates the traces, applies the corrections and idealizes the accepted molecules.
+It also draws the population plots and writes the exports. It hands traces to tMAVEN and back,
+and it imports Deep-LASI files. None of this needs a terminal.
 
-From Python, you can run the corrections and the whole-project idealization with your own
-settings. You can also make the exports. [What it does](#what-it-does) says
-where each feature runs today. The [documentation site](https://bioedca.github.io/tether/) is
-the user manual.
+For a script or an unattended run, `tether batch` extracts, corrects and idealizes many movies
+from the command line. From Python, you can also estimate the correction factors with your own
+settings. [What it does](#what-it-does) says where each feature runs today. The
+[documentation site](https://bioedca.github.io/tether/) is the user manual.
 
 **Does Tether fit my data?** Check
 [supported inputs, acquisition geometry, scale and non-goals](https://bioedca.github.io/tether/latest/compatibility/)
@@ -85,6 +85,19 @@ to the application.
   this extraction against Deep-LASI. The application previews each stage and shows the detected
   spots and the control-point residuals on the movie before it extracts
   ([how-to](docs/how-to/extract-traces.md#extract-in-the-application)).
+- **Batch pipeline.** The queue in **Prepare** extracts many movies into one project, one after
+  another. It then corrects the project, and it can also fit the consensus VB-HMM. A movie that
+  fails does not stop the others, and the queue goes on after a stop
+  ([how-to](docs/how-to/extract-traces.md#extract-a-queue-of-movies-in-the-application)).
+  `tether batch` does the same from the command line, into one project or one for each movie
+  ([command-line reference](docs/cli.md#tether-batch)). When the tMAVEN sidecar is not
+  available, the fit is left for a later run.
+- **Corrections.** Native per-channel Bayesian photobleach detection → leakage α → γ →
+  corrected FRET. The queue in **Prepare** estimates α and γ for each condition, and
+  **Extract…** does not. In **Curate and correct**, you review the factors, approve them and
+  apply them ([how-to](docs/how-to/apply-corrections.md)). A molecule with a missing α or γ
+  falls back to apparent E, so a missing factor never gives a NaN. A frame whose E denominator
+  is zero, such as zero total intensity for apparent E, still gives NaN.
 - **Quality ranker.** A ranker for each condition learns from your accepts and rejects. When a
   project opens, it sorts each movie's traces, best first, and shows each score and feature
   value. It marks the traces it is least sure of as "recommended next", without a change to
@@ -103,23 +116,13 @@ to the application.
 
 ### From the command line today
 
-- **Batch pipeline.** `tether batch` runs extraction, the corrections and a whole-project
-  consensus VB-HMM fit over many movies, one project per movie. A second run resumes at the
-  first stage that did not finish. When the tMAVEN sidecar is not available, the fit is left
-  for a later run ([command-line reference](docs/cli.md#tether-batch)).
+No feature of this list runs only from the command line. The
+[command-line reference](docs/cli.md) lists every command.
 
 ### From Python today; planned for the application
 
-Each of these runs from a short script in the Python that comes with Tether. Where an entry
-links a how-to guide, that guide shows the script.
-`tether batch` also runs the corrections and the whole-project fit with their default settings.
-
-- **Corrections.** Native per-channel Bayesian photobleach detection → leakage α → γ →
-  corrected FRET. A molecule with a missing α or γ falls back to apparent E, so a missing
-  factor never gives a NaN. A frame whose E denominator is zero still gives NaN, because the
-  ratio is not defined there. For apparent E, that is a frame with zero total intensity
-  ([how-to](docs/how-to/apply-corrections.md)). The application gets it with the
-  [trace curation section (M16)](https://github.com/bioedca/tether/milestone/18).
+No feature of this list runs only from Python. A script can also estimate α and γ with settings
+of your own ([how-to](docs/how-to/apply-corrections.md#estimate-the-factors-with-a-script)).
 
 ### Not in Tether yet
 
@@ -162,16 +165,13 @@ Idealization needs the separate tMAVEN sidecar environment.
 
 ## Quickstart
 
-The installer does **not** edit your `PATH`. It writes both launchers into
-`<install-root>/bin/` (`<install-root>\bin\` on Windows). On Windows and Linux, it also adds a
-**Tether** entry to the Start Menu or the applications menu.
+The installer writes two launchers into `<install-root>/bin/` (`<install-root>\bin\` on
+Windows). On Windows and Linux, it also adds a **Tether** entry to the Start Menu or the
+applications menu.
 
 From the next release, the launchers are in `<install-root>/launchers/` instead, a folder that
 holds only them
 ([#492](https://github.com/bioedca/tether/issues/492)). Read `launchers` for `bin` below.
-From the next release, the Windows Start Menu also has **Tether Command Prompt**. In that
-console, `tether` works with no `PATH` change
-([#666](https://github.com/bioedca/tether/issues/666)).
 
 Open the desktop application from that menu entry, or run the application-window launcher:
 
@@ -179,17 +179,14 @@ Open the desktop application from that menu entry, or run the application-window
 <install-root>/bin/tether-gui        # Windows: <install-root>\bin\tether-gui.bat
 ```
 
-To use the command line, add `<install-root>/bin` to the **end** of your `PATH`. In rc3 on
-Linux and macOS, that folder also holds the installer's own `python`, `pip` and `conda`. They
-must not come before your own on the `PATH`. Then check the install, and extract a dual-channel
-TIFF movie into a new project. [Install Tether](docs/install.md) shows how to make the `PATH`
-change permanent.
+The installer does **not** edit your `PATH`, so first
+[open a terminal where `tether` works](docs/install.md#4-open-a-terminal-where-tether-works).
+Then check the install, and extract a dual-channel TIFF movie into a new project.
 
-Check `--donor-side` before you extract. It must name the half of your frame that carries the
-donor, and its default is `left`. Nothing warns you when it is wrong.
+Check that `--donor-side` names the donor half of your frame before you extract, because
+[a wrong value raises no error](docs/compatibility.md#getting-donor-side-backwards-raises-no-error-and-relabeling-afterwards-will-not-fix-it).
 
 ```bash
-export PATH="$PATH:<install-root>/bin"   # PowerShell: $env:PATH = "$env:PATH;<install-root>\bin"
 tether --version
 tether extract movie.tif -o project.tether
 ```

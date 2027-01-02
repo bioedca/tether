@@ -53,6 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.gui import screens
 from tether.gui.messages import Place, RefusalMessage, show_refusal
 from tether.services.base import RequestRefused, ServiceError
 from tether.services.condition_fits import (
@@ -2036,7 +2037,7 @@ class IdealizeProjectDialog:
         if not dialog.isVisible():
             return
         frame = dialog.frameGeometry().height() - dialog.height()
-        room = dialog.screen().availableGeometry().height() - frame
+        room = screens.screen_of(dialog).availableGeometry().height() - frame
         dialog.setMinimumHeight(
             min(dialog.layout().totalMinimumHeightForWidth(dialog.width()), room)
         )

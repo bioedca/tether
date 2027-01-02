@@ -30,10 +30,11 @@ from test_gui_theme_controls import (  # noqa: E402
     DISABLED_FLOOR,
     ENABLED_FLOOR,
     _edge_contrast,
+    _place,
 )
 from test_services_condition_fits import A, B, C, D, store  # noqa: E402, F401 - a fixture
 from test_shell_idealize_project import _wait_for_the_fit, shell  # noqa: E402, F401 - a fixture
-from tether.gui import theme  # noqa: E402
+from tether.gui import screens, theme  # noqa: E402
 from tether.gui.env_path import env_interpreter  # noqa: E402
 from tether.gui.idealize_project import check_sidecar  # noqa: E402
 
@@ -1067,12 +1068,19 @@ def _drag(dialog, *, width: int | None = None, height: int | None = None) -> int
     return dialog.dialog.height()
 
 
+@pytest.fixture(autouse=True)
+def _rooms(monkeypatch) -> None:
+    """Let a dialog be on the screen that ``_give_room`` gives it."""
+    real = screens.screen_of
+    monkeypatch.setattr(screens, "screen_of", lambda w: getattr(w, "on", None) or real(w))
+
+
 def _give_room(dialog, height: int) -> None:
     """Let the screen of the dialog have *height* pixels free."""
     from pyqtgraph.Qt import QtCore
 
     room = QtCore.QRect(0, 0, 3000, height)
-    dialog.dialog.screen = lambda: SimpleNamespace(availableGeometry=lambda: room)
+    dialog.dialog.on = SimpleNamespace(availableGeometry=lambda: room)
 
 
 def _assert_no_size_cuts_a_text(dialog, *shown: str, long: bool) -> None:
@@ -1129,7 +1137,7 @@ def test_a_long_summary_leaves_the_buttons_on_the_screen(font, window, store, qt
     _drag(dialog, width=0)
     _drag(dialog, height=0)
     window, summary, close = dialog.dialog, dialog._summary, dialog._close
-    free = window.screen().availableGeometry().height()
+    free = screens.screen_of(window).availableGeometry().height()
     assert summary.heightForWidth(summary.width()) > free
     assert window.frameGeometry().height() <= free
     assert close.mapTo(window, close.rect().bottomLeft()).y() < window.height()
@@ -1146,8 +1154,10 @@ def test_a_dialog_moved_to_a_lower_screen_can_be_made_to_fit_it(window, store, q
     _drag(dialog, height=0)
     assert dialog.dialog.frameGeometry().height() == 600
     _give_room(dialog, 400)
-    handle = dialog.dialog.windowHandle()
-    handle.screenChanged.emit(handle.screen())  # as when the dialog is moved to that screen
+    from pyqtgraph.Qt import QtGui
+
+    handle = dialog.dialog.windowHandle()  # as when the dialog is moved to that screen
+    handle.screenChanged.emit(QtGui.QGuiApplication.primaryScreen())
     _drag(dialog, height=0)
     assert dialog.dialog.frameGeometry().height() == 400
 
@@ -1219,7 +1229,8 @@ def _drawn(table):
 
 def _beside(image, box) -> str:
     """The color of the cell to the left of its *box*."""
-    return image.pixelColor(box.left() - 2, box.center().y()).name()
+    cell = _place(image, box.adjusted(-2, 0, 0, 0))
+    return image.pixelColor(cell.left(), cell.center().y()).name()
 
 
 @pytest.mark.gui
@@ -1238,12 +1249,13 @@ def test_the_box_of_each_condition_is_easy_to_see(set_theme, qtbot, store) -> No
             assert ratio >= (floor if dark else LIGHT_FRAMES[name]), (name, row)
         opened.append(_list_of_conditions(qtbot, store))
         fresh, places = _drawn(opened[-1][1])
-        assert [image.copy(box) for box in boxes] == [fresh.copy(box) for box in places], name
+        drawn = [image.copy(_place(image, box)) for box in boxes]
+        assert drawn == [fresh.copy(_place(fresh, box)) for box in places], name
 
         table.setCurrentCell(OFF, CONDITION)
         image, boxes = _drawn(table)
         # The frame is close to the color of the selection in a dark theme: the inside shows it.
-        inside = image.pixelColor(boxes[OFF].center()).name()
+        inside = image.pixelColor(_place(image, boxes[OFF]).center()).name()
         assert theme.contrast_ratio(inside, _beside(image, boxes[OFF])) >= ENABLED_FLOOR, name
 
 
@@ -1263,7 +1275,7 @@ def test_only_the_boxes_in_the_list_change(set_theme, qtbot, store) -> None:  # 
     table.setItemDelegateForColumn(CONDITION, delegate)
     assert [table.rowHeight(row) for row in range(4)] == heights
     assert before != after and before.size() == after.size()
-    places = [box.translated(table.viewport().pos()) for box in boxes]
+    places = [_place(after, box.translated(table.viewport().pos())) for box in boxes]
     changed = [
         (x, y)
         for x in range(before.width())

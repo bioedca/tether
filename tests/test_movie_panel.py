@@ -24,6 +24,7 @@ import importlib.util
 import sys
 import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -167,6 +168,63 @@ def test_panel_displays_movie_headless(qtbot) -> None:  # qtbot: ensure a QAppli
         native.resizeGL(40, 30)
         native.paintGL()
         assert drawn == []
+
+
+@pytest.mark.gui
+@_needs_napari
+@pytest.mark.parametrize("state", ["drawn", "never drawn", "context lost"])
+def test_stop_drawing_deletes_the_textures_of_the_canvas(monkeypatch, state) -> None:
+    # Nothing else deletes them, and they outlive the context of the canvas, so each closed viewer
+    # kept its image (#2430). vispy's own bookkeeping, with the OpenGL calls recorded and no
+    # context, so this test runs on macOS too.
+    import qtpy.QtGui  # noqa: PLC0415
+    from vispy.gloo import gl  # noqa: PLC0415
+    from vispy.gloo.context import GLContext  # noqa: PLC0415
+
+    current: list[object] = []
+    deleted: list[tuple[int, bool]] = []  # each name, and whether the context was current
+
+    class _Native:
+        def isValid(self) -> bool:  # noqa: N802 - Qt name
+            return state != "never drawn"
+
+        def makeCurrent(self) -> None:  # noqa: N802 - Qt name
+            assert self.isValid()
+            if state == "drawn":
+                current.append(self)
+
+        def doneCurrent(self) -> None:  # noqa: N802 - Qt name
+            current.clear()
+
+    names = iter((7, 8))
+    monkeypatch.setattr(gl, "glCreateTexture", lambda: next(names))
+    monkeypatch.setattr(gl, "glDeleteTexture", lambda name: deleted.append((name, bool(current))))
+    # A framebuffer belongs to one context, so after a float its name may be one of Qt's.
+    monkeypatch.setattr(gl, "glCreateFramebuffer", lambda: 1)
+    monkeypatch.setattr(gl, "glDeleteFramebuffer", lambda name: pytest.fail(f"deleted {name}"))
+    monkeypatch.setattr(
+        qtpy.QtGui,
+        "QOpenGLContext",
+        SimpleNamespace(currentContext=lambda: current[0] if current else None),
+    )
+    context = GLContext()
+    native = _Native()
+    native._vispy_canvas = SimpleNamespace(context=context)
+    if state != "never drawn":
+        context.shared.parser.parse([("CREATE", i, "Texture2D") for i in (1, 2)])
+        context.shared.parser.parse([("CREATE", 4, "FrameBuffer")])
+    # A command that waits for the next draw: there is none, and its object does not exist.
+    context.glir.command("DATA", 3, (0, 0), np.zeros((2, 2), np.float32))
+    panel = NapariMoviePanel.__new__(NapariMoviePanel)
+    qt_viewer = SimpleNamespace(canvas=SimpleNamespace(native=native))
+    panel._viewer = SimpleNamespace(window=SimpleNamespace(_qt_viewer=qt_viewer))
+
+    panel.stop_drawing()
+    panel.stop_drawing()  # the shell calls it, and then close() does
+
+    assert deleted == ([(7, True), (8, True)] if state == "drawn" else [])
+    assert native._vispy_canvas is None
+    assert current == []
 
 
 @pytest.mark.gui
