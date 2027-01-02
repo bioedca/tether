@@ -61,8 +61,8 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   and the background ring of every spot, marks the spots at an edge and the overlapping ones,
   and shows the preview traces of the molecules the user selects, before the run.
 * The **Queue** view ([`ExtractionQueue`][tether.gui.extraction_queue.ExtractionQueue], #645)
-  runs many movies into one project with the registration and the options of the page, one
-  after another, and shows the state of each on its row.
+  runs many movies into one project with the registration, the options, the condition and the
+  frame time of the page, one after another, and shows the state of each on its row.
 * While a preview or an extraction runs, the action bar shows a busy mark with **Cancel**, and
   **Preview** and **Extract…** are disabled, so a second click starts no second run (#1948).
   **Cancel** of a preview frees the page at once and nothing of that preview is shown. Its
@@ -1861,6 +1861,11 @@ class ExtractionSection:
         """Type ``name`` as the **Condition** of the movie (#1951)."""
         self._condition_combo.setEditText(name)
 
+    def _remember_condition(self, name: str | None) -> None:
+        """Put a condition that an extraction used in the list of **Condition** (#1951)."""
+        if name and self._condition_combo.findText(name) < 0:
+            self._condition_combo.addItem(name)
+
     def set_frame_time(self, text: str) -> None:
         """Type ``text`` as the **Frame time**, as the user does; not once the file gives one."""
         if self._frame_time_field.isReadOnly():
@@ -1903,31 +1908,41 @@ class ExtractionSection:
 
     def _project_values(self) -> dict[str, Any] | None:
         """Read the **Project** group into request fields, or say why not (#1951)."""
-        import math
-
         name = self._condition_combo.currentText().strip()
         if not name:
             self._error_label.setText("Not extracted: name the condition under Project first")
             return None
+        try:
+            return {"condition": name, "frame_time": self._frame_time_value()}
+        except ValueError as exc:
+            self._error_label.setText(f"Not extracted: {exc}")
+            return None
+
+    def _frame_time_value(self, *, typed_only: bool = False) -> float | None:
+        """Return the frame time that the user gave, or ``None``; `ValueError` says why not.
+
+        ``typed_only`` leaves out the one that the Import dock gave with its movie.
+        """
+        import math
+
         # The field counts only for the movie it was filled or typed for: one chosen since
         # then, its summary not yet read, takes the Import dock's value, else none.
         own = self._frame_time_movie == (self._movie_field.text().strip() or None)
         typed = own and self._frame_time_typed_by_user
         # A frame time typed in the Import dock counts before the movie's summary is read.
-        frame_time = None if typed else self.given_frame_time()
+        frame_time = None if typed or typed_only else self.given_frame_time()
         text = self._frame_time_field.text().strip()
-        if own and text and not self._frame_time_field.isReadOnly():
+        counts = typed if typed_only else own
+        if counts and text and not self._frame_time_field.isReadOnly():
             try:
                 frame_time = float(text)
             except ValueError:
                 frame_time = math.nan
             if not (math.isfinite(frame_time) and frame_time > 0.0):
-                self._error_label.setText(
-                    f"Not extracted: the frame time must be a number of seconds above zero, "
-                    f"or empty, not {text!r}"
+                raise ValueError(
+                    f"the frame time must be a number of seconds above zero, or empty, not {text!r}"
                 )
-                return None
-        return {"condition": name, "frame_time": frame_time}
+        return frame_time
 
     def set_registration(self, source: str, path: str | PathLike[str] | None = None) -> None:
         """Set the registration source (one of [`REGISTRATION_SOURCES`][]) and its file."""
@@ -2610,8 +2625,7 @@ class ExtractionSection:
         self._result = result
         summary = result.summary
         assert summary is not None  # noqa: S101 - the page never asks for count_only
-        if summary.condition_name and self._condition_combo.findText(summary.condition_name) < 0:
-            self._condition_combo.addItem(summary.condition_name)
+        self._remember_condition(summary.condition_name)
         self._result_label.setText(text)
         self._registration_label.setText(registration_text(summary))
         lines = tag_lines(summary.molecule_tags)
@@ -2737,16 +2751,37 @@ class ExtractionSection:
     # --- the queue ------------------------------------------------------------------
 
     def _queue_settings(self, movie: str) -> dict[str, Any] | None:
-        """Return the ``batch`` fields of the form, or ``None`` after saying why not (#645)."""
+        """Return the ``batch`` fields of the form, or ``None`` after saying why not (#645).
+
+        The condition and the frame time are those of each movie of the queue (#2644). Without
+        a name in **Condition**, each movie keeps the condition of its file name. A frame time
+        counts only if the user typed it on this page: the Import dock gives one for its own
+        movie, and another movie of the queue can have another. The path of a map file or a
+        ``.tmap`` is absolute, so that the kept queue finds it from any folder.
+        """
         inputs = self._read_inputs(movie)
-        if inputs is not None and inputs.source != "map-file":
-            return {
-                "tmap": _source_kwargs(inputs)["tmap"],
-                **inputs.profile.extraction_values(),
-            }
-        why = self._error_label.text().removeprefix("Not started: ")
-        if inputs is not None:
-            why = "it takes no channel map file (.npz). Choose another source of the registration"
+        if inputs is None:
+            why = self._error_label.text().removeprefix("Not started: ")
+        elif inputs.source != "native" and inputs.profile.channel_layout is not None:
+            why = (
+                f"the {_SOURCE_LABELS[inputs.source]} sets where the two channels are. Set "
+                f"{OPTION_TEXTS['channel_layout'].label} to (none)"
+            )
+        else:
+            try:
+                frame_time = self._frame_time_value(typed_only=True)
+            except ValueError as exc:
+                why = str(exc)
+            else:
+                maps = _source_kwargs(inputs).items()
+                return {
+                    **{
+                        name: None if path is None else os.path.abspath(path) for name, path in maps
+                    },
+                    "condition": self._condition_combo.currentText().strip() or None,
+                    "frame_time": frame_time,
+                    **inputs.profile.extraction_values(),
+                }
         self._status(f"Extraction queue not started: {why}")
         return None
 
@@ -2793,6 +2828,7 @@ class ExtractionSection:
             why = self._open_refusal or "this window adds no movie to a project"
             self._status(f"Extraction queue not started: {why}")
             return False
+        self._remember_condition(request.condition)
         stage = _Stage()
         watch.on_stage = partial(stage.report, None)
         text = f"Extracting {len(request.movies)} movie(s)…"

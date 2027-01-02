@@ -391,7 +391,7 @@ def _add_recipe_arguments(
     They are a movie's channel recipes, not extraction options, so like the frame steps they
     are not fields of an extraction profile and may be given beside ``--profile``.
     """
-    maps = "--tmap" if batch else "--tmap or --map"
+    maps = "--tmap or --map"
     split = f"{maps}, the layout or the pair file"
     if batch:
         suffix = " (one value for every movie)"
@@ -1159,7 +1159,20 @@ def _add_batch_parser(subparsers: argparse._SubParsersAction, summary: str) -> N
         "--tmap",
         default=None,
         metavar="PATH",
-        help="a shared imported Deep-LASI .tmap applied to every movie",
+        help=(
+            "a shared imported Deep-LASI .tmap applied to every movie; cannot be combined "
+            "with --map"
+        ),
+    )
+    batch.add_argument(
+        "--map",
+        dest="map_path",
+        default=None,
+        metavar="PATH",
+        help=(
+            "a saved Tether .npz map file (from 'tether map create') applied to every movie "
+            "instead of a native fit; cannot be combined with --tmap or a layout option"
+        ),
     )
     batch.add_argument(
         "--tdat",
@@ -1169,6 +1182,25 @@ def _add_batch_parser(subparsers: argparse._SubParsersAction, summary: str) -> N
     )
     _add_frame_steps_arguments(batch, batch=True)
     _add_recipe_arguments(batch, batch=True)
+    batch.add_argument(
+        "--condition",
+        default=None,
+        metavar="NAME",
+        help=(
+            "the name of the condition of every movie the run extracts (default: the "
+            "condition each file name parses to); see tether extract --condition"
+        ),
+    )
+    batch.add_argument(
+        "--frame-time",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help=(
+            "seconds per frame for each movie whose file records none; a movie whose file "
+            "records one keeps it. See tether extract --frame-time"
+        ),
+    )
     batch.add_argument(
         "--profile",
         default=None,
@@ -1301,6 +1333,9 @@ def _batch_request(args: argparse.Namespace) -> BatchRequest:
         map_frame_steps=args.map_frame_steps,
         donor_recipe=args.donor_recipe,
         acceptor_recipe=args.acceptor_recipe,
+        map_path=args.map_path,
+        condition=args.condition,
+        frame_time=args.frame_time,
         **values,  # type: ignore[arg-type]
     )
 
