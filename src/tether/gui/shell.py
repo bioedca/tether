@@ -4596,9 +4596,10 @@ class TetherShell:
             self._lock_release_timer.start()
 
     def _retry_model_releases(self) -> bool:
-        """Release the model locks whose release failed; return whether none is left.
+        """Release the model locks whose release failed; return whether no work is left.
 
-        A session in use that waited for such a lock then takes it (#2529).
+        A session in use that waited for such a lock then takes it (#2529). When the file system
+        fails at that step, the next run of the timer tries it again (#2580).
         """
         waiting, self._unreleased_models = self._unreleased_models, []
         for session in waiting:
@@ -4607,7 +4608,8 @@ class TetherShell:
         if any(followed):
             self._show_condition_model(self._molecule_list.currentRow())
             self._sync_ranker_controls()
-        return not self._unreleased_models
+        waits = any(session.take_pending for session in self._model_sessions.values())
+        return not self._unreleased_models and not waits
 
     def _condition_of_row(self, row: int) -> str | None:
         read = self._presort_read
@@ -5293,7 +5295,9 @@ class TetherShell:
             trusted=self._trusted_models,
             waiting=self._unreleased_models,
         )
-        if new is None:  # the model in use stays, with its lock (#1897)
+        if new is None or problem is not None:  # the model in use stays, with its lock (#1897)
+            if new is not None:  # the lock of the refused file is still there (#2580)
+                self._close_model_session(new)
             self._status(f"Load model refused: {problem}", Level.WARNING)
             self._show_condition_model(self._molecule_list.currentRow())
             return False
@@ -5301,6 +5305,8 @@ class TetherShell:
         if old is not None:
             self._close_model_session(old)
             new.follow_release()  # that close can have released the lock
+        if new.take_pending:
+            self._lock_release_timer.start()
         if new.sha256 is not None:
             self._trusted_models.add(new.sha256)
         note = ""

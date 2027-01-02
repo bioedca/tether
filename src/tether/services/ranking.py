@@ -592,8 +592,11 @@ class ModelSession:
         self._writer: ModelWriter | None = None
         #: The model file and the lock record of a release that failed, for a retry (#1897).
         self._unreleased: tuple[Path, LockInfo] | None = None
-        #: The sessions whose failed release keeps the model's lock from this one (#2529).
+        #: The sessions whose failed release keeps the model's lock from this one (#2529). They
+        #: stay until the lock is taken, so that a take that fails is tried again (#2580).
         self._waits_for: list[ModelSession] = []
+        #: The ``unavailable`` that the last take set when the file system failed, else ``None``.
+        self._take_failed: str | None = None
 
     @classmethod
     def open(
@@ -644,7 +647,7 @@ class ModelSession:
             self.unavailable = _owner_text(exc)
             return False
         except OSError as exc:
-            self.unavailable = f"the model's lock cannot be taken: {exc}"
+            self.unavailable = self._take_failed = f"the model's lock cannot be taken: {exc}"
             return False
         self.unavailable = None
         return True
@@ -841,19 +844,31 @@ class ModelSession:
             return _same_file(left, path)
         return current is not None and current.nonce == held.nonce
 
+    @property
+    def take_pending(self) -> bool:
+        """Whether the lock could not be taken after the release that this session waited for.
+
+        The file system failed at that step. [`follow_release`][] tries it again (#2580).
+        """
+        failed = self._take_failed
+        return bool(self._waits_for) and failed is not None and self.unavailable == failed
+
     def follow_release(self) -> bool:
         """Take the model's lock once the release that this session waits for is done (#2529).
 
-        When another session took the lock first, ``unavailable`` names it. Returns whether
+        When another session took the lock first, ``unavailable`` names it. When the file system
+        fails, [`take_pending`][] is true and the next call tries again. Returns whether
         ``unavailable`` changed. Does nothing for a session that waits for no release.
         """
         if any(s._left_lock_on(self.path) for s in self._waits_for):
             return False
-        waited, self._waits_for = bool(self._waits_for), []
-        if not waited or self.unavailable != _OWN_LOCK_LEFT:  # the project can be read-only now
-            return False
-        self._take_lock()
-        return True
+        before = self.unavailable
+        # Another reason came later when neither is true: the project can be read-only now.
+        if self._waits_for and (before == _OWN_LOCK_LEFT or self.take_pending):
+            self._take_lock()
+        if not self.take_pending:
+            self._waits_for = []
+        return self.unavailable != before
 
     def _retry_release(self) -> None:
         from tether.project import lock  # noqa: PLC0415
@@ -972,18 +987,23 @@ def load_chosen_model(
     """Open the model file that the user chose, in place of the session ``old`` (#1897).
 
     Returns ``(session, None)``, and the caller then closes ``old``. Returns ``(None, reason)``
-    when the file cannot be used: it does not load, or its model cannot score ``read``. Until the
-    new session is there, ``old`` keeps its model and its lock, so a refused file changes
-    nothing, whatever happened to the file of ``old`` meanwhile. When ``old`` holds the lock of
-    the same file, the new session takes that lock over.
+    when the file cannot be used: it does not load, or its model cannot score ``read``. When the
+    release of the refused file's lock failed, it returns ``(session, reason)``: that session is
+    closed and not for use, and the caller closes it again until ``release_pending`` is false
+    (#2580). Until the new session is there, ``old`` keeps its model and its lock, so a refused
+    file changes nothing, whatever happened to the file of ``old`` meanwhile. When ``old`` holds
+    the lock of the same file, the new session takes that lock over.
 
     ``waiting`` are closed sessions whose release of a lock failed. A lock that one of them, or
     ``old``, left on the chosen file is released first. When that fails again, ``unavailable``
     of the new session says that Tether itself still has the lock, and
-    [`ModelSession.follow_release`][] takes it later (#2529).
+    [`ModelSession.follow_release`][] takes it later (#2529). It does so too when the release
+    worked and the file system then failed while the lock was taken (#2580).
     """
     chosen = Path(path)
     left = [s for s in (old, *waiting) if s is not None and s._left_lock_on(chosen)]
+    if old is not None and old.take_pending and _same_file(old.path, chosen):
+        left.append(old)  # `new` tries the take of `old` again (#2580)
     for session in left:
         session._retry_release()
     same = old is not None and old.owner and _same_file(old.path, chosen)
@@ -1005,11 +1025,17 @@ def load_chosen_model(
             problem = f"the model cannot score this project: {exc}"
     if problem is not None:
         new.close()
-        return None, problem
+        if not new.release_pending:
+            return None, problem
+        if old is not None and old._waits_for:  # `old` can wait for the lock of this file
+            old._waits_for.append(new)
+        return new, problem
     if same and old is not None:
         old._hand_over_lock(new)
-    elif writable and not new.owner and any(s._left_lock_on(new.path) for s in left):
-        new.unavailable, new._waits_for = _OWN_LOCK_LEFT, left
+    elif writable and not new.owner:
+        new._waits_for = left
+        if any(s._left_lock_on(new.path) for s in left):
+            new.unavailable = _OWN_LOCK_LEFT
     return new, None
 
 
