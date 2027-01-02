@@ -77,9 +77,12 @@ the line from 2.55 to about 2.0.
 - **In a dark theme, `figure_colors` raises the opacity of these two marks.** Each takes the
   smallest opacity that gives it the contrast that it has on white, and at least 1.44 for the band
   and 2.15 for the line. Its color does not change, and its opacity never goes down.
-- **The order stays.** The band is weaker than the lines, and the lines are weaker than the curve or
-  the outline of the series. So the opacity of a band is 0.5 or less, and that of a line 0.79 or
-  less. A layer color that is itself hard to see on dark paper stops at these limits.
+- **The order stays.** The band is weaker than the lines, and the lines are weaker than the curve,
+  the outline or the fill of the series. So the opacity of a band is 0.5 or less, and that of a line
+  0.79 or less. On the filled histogram of one series, whose opacity is 0.7, a line has 0.69 or less.
+- **The order comes before the contrast on white.** A layer color that is itself hard to see on dark
+  paper stops at these limits. So does a line in `#0072b2` on a filled histogram. It reaches 2.15,
+  but not the 2.55 that it has on white.
 - `draw_intervals` marks the two kinds of artist, and `figure_colors` finds them by that mark. An
   error bar on a bar chart is ink, and its replicate points are marks on the data: no change there.
 - A light theme and an exported file draw them as before.

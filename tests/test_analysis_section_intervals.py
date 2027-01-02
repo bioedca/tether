@@ -272,6 +272,26 @@ def test_the_intervals_are_as_easy_to_see_in_a_dark_theme_as_on_white(
             assert curve and seen[0] < seen[1] < min(seen[2:]), (name, k, seen)
 
 
+@pytest.mark.parametrize("plot_id", [HISTOGRAM, "population_transition_prob_histogram"])
+def test_the_lines_stay_weaker_than_a_filled_histogram_of_any_default_color(store, plot_id) -> None:
+    """One series is a fill at an opacity of 0.7, and a user can give it each color of the cycle."""
+    from tether.analysis.plot_export import SERIES_COLORS
+    from tether.services.plots import ALL_MOLECULES, compose_plot
+
+    for color in SERIES_COLORS:
+        series = [PlotSeries(ALL_MOLECULES, None, color=color)]
+        figure = compose_plot(store, plot_id, series, model_name=MODEL, intervals=True).figure
+        for name in DARK_THEMES:
+            with theme.figure_colors(figure, theme.theme(name)):
+                shown = _marks(figure)
+            area = theme.theme(name).color("plot-background")
+            (band,), lines = shown["band"], shown["replicate"]
+            fill = next(c for c in shown["curve"] if c[:3] == band[:3])
+            weak, middle, strong = (_contrast(c, area) for c in (band, lines[0], fill))
+            assert weak >= LEAST["band"] and middle >= LEAST["replicate"], (name, color)
+            assert weak < middle < strong, (name, color, weak, middle, strong)
+
+
 @pytest.mark.parametrize("color", ["#123456", "#000000", "#ffffff"])
 def test_a_layer_color_that_dark_paper_hides_keeps_its_order(store, color) -> None:
     """No opacity reaches the floor for it, and the band still stays weaker than the lines."""

@@ -788,10 +788,12 @@ _INTERVAL_MARK_ATTR = "_tether_interval_mark"
 #: The marks of an interval over replicates in a dark theme (#2619): the least contrast to the
 #: paper, and the greatest opacity. The caps keep the band weaker than the lines, and the lines
 #: weaker than the curve of the series (an opacity of 0.8 or 1), also for a layer color that is
-#: itself hard to see on dark paper.
+#: itself hard to see on dark paper. The histogram of one series has no curve, but a fill of 0.7.
 _DARK_INTERVAL_MARKS: Mapping[str, tuple[float, float]] = MappingProxyType(
     {"band": (1.44, 0.5), "replicate": (2.15, 0.79)}
 )
+#: The greatest opacity of a replicate line on that fill.
+_UNDER_A_FILL = 0.69
 
 
 @contextmanager
@@ -837,7 +839,10 @@ def _strengthen_intervals(
     """Make the marks of an interval less transparent; return the calls that undo it."""
     from matplotlib.colors import to_hex
     from matplotlib.lines import Line2D
+    from matplotlib.patches import StepPatch
 
+    artists = list(artists)
+    filled = {id(a.axes) for a in artists if isinstance(a, StepPatch) and a.get_fill()}
     undo: list[tuple[Callable[[Any], None], Any]] = []
     for artist in artists:
         kind = getattr(artist, _INTERVAL_MARK_ATTR, None)
@@ -847,9 +852,12 @@ def _strengthen_intervals(
             (color,) = artist.get_facecolor()
         else:  # a line on a survival, and an outline on a histogram
             color = artist.get_color() if isinstance(artist, Line2D) else artist.get_edgecolor()
+        least, most = _DARK_INTERVAL_MARKS[kind]
+        if id(artist.axes) in filled:
+            most = min(most, _UNDER_A_FILL)
         alpha = artist.get_alpha()
         undo.append((artist.set_alpha, alpha))
-        artist.set_alpha(_dark_alpha(to_hex(color), alpha, paper, *_DARK_INTERVAL_MARKS[kind]))
+        artist.set_alpha(_dark_alpha(to_hex(color), alpha, paper, least, most))
     return undo
 
 
