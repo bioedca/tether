@@ -78,8 +78,8 @@ give the frame time later in the **Open project** group of the **Import** dock.
 
 You can also choose the movie in the **Import** dock on the left. **Use in extraction** there
 fills the same **Movie** and the same layout rows. See
-[Import movies and set their channels](import-movies.md). The page cannot take a movie pair or
-geometry steps yet. That guide tells you what to use for them.
+[Import movies and set their channels](import-movies.md). For two camera files or a turned
+frame, see [Extract a movie pair or a turned movie](#extract-a-movie-pair-or-a-turned-movie).
 
 ### 2. Check the channel split and the donor half
 
@@ -475,6 +475,29 @@ The status bar gives the reason when Tether refuses the action:
 - The project holds no extraction settings for the movie, as for some imported projects.
 - The new native map is over the registration gate, and the earlier one was not.
 
+### Extract a movie pair or a turned movie
+
+A movie pair is one acquisition in two files: a donor file and an acceptor file. Geometry steps
+turn, flip, shift or crop the frame or one channel before the extraction. Set both in the
+**Import** dock:
+
+1. Pair the two files, or set the geometry steps, as
+   [Import movies and set their channels](import-movies.md) tells you.
+2. Check the channels on the frame view of the dock. Click **Apply**, then **Use in extraction**.
+3. On the extraction page, read the line under the movie. It names the acceptor file and the
+   steps.
+4. Set the registration and the options, then click **Extract…**.
+
+**Preview** and **Review apertures** cannot read a movie pair or geometry steps yet. The page says
+so when you click them. The default frame steps of a channel map count too. Use the frame view of
+the dock in place of the preview.
+
+Each file of a pair is one whole channel, so the page does not offer the layout options. A pair
+takes a native fit or a channel map that was made from a pair of bead files. It takes no `.tmap`.
+
+The pair goes when you choose another movie. The steps stay, as the options do. To drop both,
+click **Remove the pair and the steps**.
+
 ### Make a channel map in the application
 
 A channel map tells Tether where each donor position is in the acceptor channel. Make it from
@@ -749,11 +772,12 @@ the others.
 
 1. Open the **Prepare** section. Choose the registration and the options as in
    [Extract in the application](#extract-in-the-application). Check them on one movie with
-   **Preview**.
+   **Preview**. For geometry steps, check one movie on the frame view of the **Import** dock.
+   Then click **Use in extraction** there.
 2. In the **Project** group, choose **Add to the open project** or **New project**.
 3. Above the results on the right, click **Queue**.
-4. Click **Add movies…** or **Add a folder…**. **Add from Import** adds the movies of the
-   **Import** dock.
+4. Click **Add movies…** or **Add a folder…**. **Add from Import** adds the movies and the movie
+   pairs of the **Import** dock. A pair is one row.
 5. Under **Registration over the gate**, choose **Keep the movie with a flag** or **Leave the
    movie out**. The queue asks no question about
    [such a movie](#when-the-registration-is-over-the-gate) while it runs.
@@ -764,6 +788,11 @@ the others.
 Every movie of the queue gets the same registration and the same options. All three choices of
 **Registration** are possible: a native fit, a channel map file (`.npz`) and a `.tmap`. With a
 map file or a `.tmap`, set **Channel layout** to `(none)`.
+
+Every movie also gets the geometry steps that the page shows under **Movie**. Each file of a pair
+gets the whole-frame steps. The queue does not use the steps that other movies have in the
+**Import** dock. A movie pair takes no `.tmap`. It can share a queue with movies of one file only
+when their donor is the left half. If not, put the pairs in a queue of their own.
 
 The queue also takes two values from the **Project** group of the page:
 
@@ -803,14 +832,14 @@ project stages that are not complete. If nothing stopped the queue, you can chan
 the registration or the options first. The movies that failed then get the new ones.
 
 **Cancel** stops the queue between two stages. The movies that are done stay in the project. The
-next start goes on after them, with the same registration, options, condition and frame time. A
-line above **Start the queue** names the map file, the condition and the frame time. To use other
-ones, click **Clear** first.
+next start goes on after them, with the same registration, geometry steps, options, condition and
+frame time. A line above **Start the queue** names the map file, the steps, the condition and the
+frame time. To use other ones, click **Clear** first.
 
 If you close the application, the queue stops in the same way.
 **Queue** shows the movies that are left when you open the application again. They keep their
-registration, options, condition and frame time. Click **Start the queue** to go on, or **Clear**
-to drop them.
+registration, geometry steps, options, condition and frame time. Click **Start the queue** to go
+on, or **Clear** to drop them.
 
 ### Extract a folder from the command line
 

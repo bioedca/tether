@@ -178,20 +178,24 @@ beside a map.
 **Save recipe…** and **Use in extraction** are at the bottom of the panel. They stay in view
 when you scroll the panel.
 
-- Select **Save recipe…** to write a recipe with one extract step for each applied movie.
-  Each project is the movie name with `.tether`, in the folder of the movie. Run the
-  recipe as [Run a recipe again with no window](run-a-recipe.md) tells you.
-- Select **Use in extraction** to give the selected movie and its layout to the extraction
-  page on the right. A frame time that you typed goes with the movie. The line under the
-  movie on the extraction page shows it *from you*. **Extract…** records it in the new
-  project as *from you, not verified*. Confirm it as step 5 tells you.
+- Select **Save recipe…** to write a recipe with one extract step for each applied movie
+  or movie pair. Each project is the movie name with `.tether`, in the folder of the movie.
+  A pair uses the name of its donor file. Run the recipe as
+  [Run a recipe again with no window](run-a-recipe.md) tells you.
+- Select **Use in extraction** to give the selected movie or movie pair to the extraction page
+  on the right. Its layout or its channel map goes with it, and so do its geometry steps.
+
+A line under the movie on the extraction page names the acceptor file and the steps.
+[Extract a movie pair or a turned movie](extract-traces.md#extract-a-movie-pair-or-a-turned-movie)
+tells you what the page does with them.
+
+A frame time that you typed goes with the movie. The line under the movie on the extraction page
+shows it *from you*. **Extract…** records it in the new project as *from you, not verified*.
+Confirm it as step 5 tells you. For a pair, type the time for one file, or the same time for the
+two files.
 
 A recipe cannot hold a frame time that you typed yet. After the recipe runs, give the frame
 time on the project.
-
-A recipe step and the extraction page cannot hold a movie pair yet. The extraction page also
-cannot take geometry steps yet. For a movie with geometry steps, save a recipe. A movie with
-only a channel map needs no recipe. Choose the map in **Registration** on the extraction page.
 
 ## 5. Repair an open project
 

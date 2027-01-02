@@ -645,28 +645,29 @@ def extract_request(
     """Return the ``extract`` request of one movie with the chosen geometry steps.
 
     With ``channel_map`` the request names the map in place of ``layout``, and an empty
-    ``frame_steps`` leaves the map's default steps to run (#1435). A movie pair
-    (``acceptor_movie``) is refused with
-    [`RequestRefused`][tether.services.base.RequestRefused]: the ``extract`` request has no
-    field for the acceptor file yet, so a recipe cannot hold a pair.
+    ``frame_steps`` leaves the map's default steps to run (#1435). With ``acceptor_movie``
+    the request is that of a movie pair (#909), whose donor file is ``movie``: each file is one
+    whole channel, so ``layout`` is not used (#2761). Raises
+    [`RequestRefused`][tether.services.base.RequestRefused] for steps that do not read, and
+    for a map file that changed after it was read.
     """
-    if acceptor_movie is not None:
-        raise RequestRefused(
-            f"{Path(movie).name} is a movie pair: an extract step cannot hold a movie pair yet"
-        )
     # Refuse steps that do not read before a request holds them.
     _steps(frame_steps)
     _steps(donor_recipe, "donor steps")
     _steps(acceptor_recipe, "acceptor steps")
     if channel_map is not None:
         channel_map.check_unchanged()
+        split: dict[str, Any] = channel_map.fields()
+    else:
+        split = {} if acceptor_movie is not None else layout.fields()
     return ExtractRequest(
         movie=str(movie),
         output=str(output),
+        acceptor_movie=None if acceptor_movie is None else str(acceptor_movie),
         frame_steps=frame_steps or None,
         donor_recipe=donor_recipe or None,
         acceptor_recipe=acceptor_recipe or None,
-        **(layout.fields() if channel_map is None else channel_map.fields()),
+        **split,
     )
 
 

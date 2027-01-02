@@ -569,9 +569,9 @@ application:
 The milestone *M15 - Trace extraction section* carried this requirement, and its description embeds the §9.3 bar as
 its checklist. **Extract…** on the extraction page of the Prepare section runs the same `extract` service command as
 `tether extract` (§7.11, ADR-0100), into a new project or into the open one. The run is a background job with
-progress and cancel. Two parts are still missing: the page takes no movie pair and no geometry steps
-([#2761](https://github.com/bioedca/tether/issues/2761)), and no evidence run of the §9.3 bar
-is recorded ([#1443](https://github.com/bioedca/tether/issues/1443)). §9.6 carries both.
+progress and cancel. The page and its queue take a movie pair and geometry steps (#2761). One part is still
+missing: no evidence run of the §9.3 bar is recorded
+([#1443](https://github.com/bioedca/tether/issues/1443)). §9.6 carries it.
 
 ### 7.2 FR-CORRECT — Corrections & FRET computation
 
@@ -1562,7 +1562,6 @@ missed. Each row leaves this table in the pull request that meets it. *In `v1.0.
 | §7.11: the application saves a recipe of what the user did. *Save as recipe* writes the stored jobs of the project, and an extraction, a fit or a correction pass in the window stores none. This part comes after `v1.0.0` (maintainer's decision of 2027-01-01, card `a5-2646-prd`) | no | [#2676](https://github.com/bioedca/tether/issues/2676) |
 | §7.11: the same recipe from the application and the command line gives equal stores | yes | [#900](https://github.com/bioedca/tether/issues/900) |
 | §7.11: a step that needs a person stops a batch run, or a recipe policy approves it (card B1). `tether run` does this for `map` and `scan select`. No command of a recipe reaches the other two steps, to confirm α and to approve γ | yes | [#2658](https://github.com/bioedca/tether/issues/2658) |
-| FR-WORKFLOW-8 and §7.1: a two-file acquisition and the geometry recipe in the application. The Import dock pairs two movies and edits the steps, and the command line extracts both, but the extraction page and the queue take neither | yes | [#2761](https://github.com/bioedca/tether/issues/2761) |
 | FR-WORKFLOW-8: the convert step of the geometry recipe, and a derived file that is registered with its source | yes | [#1502](https://github.com/bioedca/tether/issues/1502) |
 | FR-WORKFLOW-9: the user chooses the frames of a bead-slide video on the mapping page. Today the page uses all frames, and only `tether map create --frames` takes a range | yes | [#2762](https://github.com/bioedca/tether/issues/2762) |
 | §7.2: the event *finish initial curation* of G03. No route of the application or the command line sends it, so a project with no stored factor stays in APPARENT_REVIEW, where the correction pass and the approval of the factors are refused | yes | [#2760](https://github.com/bioedca/tether/issues/2760) |

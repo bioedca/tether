@@ -3119,9 +3119,10 @@ class TetherShell:
             open_mapping=lambda: self._channel_map.open_mapping(),
             # Add to the open project writes under the session lock (#352).
             publish=self.publish_extraction,
-            # The queue offers the single movies of the Import dock (#645).
+            # The queue offers the movies and the movie pairs of the Import dock (#645, #2761).
             import_movies=lambda: [
-                entry.donor.path for entry in self._import_page.entries if not entry.is_pair
+                (entry.donor.path, None if entry.acceptor is None else entry.acceptor.path)
+                for entry in self._import_page.entries
             ],
         )
         self._extraction.gate_destination(self.require)
@@ -3233,11 +3234,6 @@ class TetherShell:
         from tether.gui import theme
         from tether.gui.import_page import ImportPage
 
-        def use_movie(path: Path, layout_texts: dict[str, str], frame_time: float | None) -> None:
-            self._extraction.set_movie(path, frame_time=frame_time)
-            for name, text in layout_texts.items():
-                self._extraction.set_field(name, text)
-
         def status(text: str) -> None:
             self._status(text)
             # The dock gives a line just before a link again starts, and one when it ended. The
@@ -3247,7 +3243,7 @@ class TetherShell:
         self._import_page = ImportPage(
             status=status,
             window=self._window,
-            use_movie=use_movie,
+            use_movie=lambda *given: self._extraction.use_movie(*given),
             write_blocked=self._idealization_blocks_write,
             frame_time_changed=self._refresh_frame_times,
             relinked=self.refresh_movies,

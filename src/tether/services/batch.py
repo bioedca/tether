@@ -42,7 +42,7 @@ __all__ = [
     "BatchRequest",
     "BatchResult",
     "PlannedMovie",
-    "movie_files",
+    "movie_inputs",
     "only_the_sidecar_is_missing",
     "plan",
     "run",
@@ -480,17 +480,21 @@ def only_the_sidecar_is_missing(result: MovieResult) -> bool:
     }
 
 
-def movie_files(arguments: Sequence[str]) -> tuple[Path, ...]:
-    """Return the movie files that ``arguments`` give, once each, in the order of a run (#645).
+def movie_inputs(
+    arguments: Sequence[str], pairs: Sequence[str] = ()
+) -> tuple[tuple[Path, Path | None], ...]:
+    """Return the movies and the movie pairs of a run, once each, in its order (#645, #2761).
 
-    Each argument is a file, a folder or a pattern, read as ``movies`` of
-    [`BatchRequest`][] is. Raises [`RequestRefused`][tether.services.base.RequestRefused]
-    for one that gives no movie.
+    Each is the movie and ``None``, or the donor and the acceptor file of a pair. An argument
+    is a file, a folder or a pattern, read as ``movies`` of [`BatchRequest`][] is, and
+    ``pairs`` is read as its ``pairs`` is. Raises
+    [`RequestRefused`][tether.services.base.RequestRefused] for an argument that gives no
+    movie, and for a file that is in two of them.
     """
     from tether.project.batch_inputs import MovieArgumentError, expand_inputs
 
     try:
-        return tuple(movie for movie, _ in expand_inputs(arguments))
+        return expand_inputs(arguments, pairs)
     except MovieArgumentError as exc:
         raise RequestRefused(str(exc)) from exc
 
