@@ -472,6 +472,45 @@ def test_frames_that_the_video_does_not_hold_are_refused(bench, first, last) -> 
     assert "click Fit" in page.message and page.request().frame_start is None
 
 
+def test_a_bad_frame_can_be_left_out(bench) -> None:
+    page = bench.page
+    frames = tifffile.imread(_write_video(bench.folder / "video.tif")).astype(np.float32)
+    frames[0, 4, 4] = np.nan
+    bad = bench.folder / "bad.tif"
+    tifffile.imwrite(bad, frames, photometric="minisblack")
+    page.set_bead_file(bad)
+    bench.settle()
+    assert page.message.startswith("These frames give no map: ") and page._image is None
+    _choose(page, "3", "5")
+    bench.settle()
+    np.testing.assert_array_equal(page._image, frames[2:5].max(axis=0))
+    bench.fit()
+    assert page.marks["pairs"] == len(_BEADS)
+
+
+def test_an_old_read_does_not_hide_a_refused_range(bench, qtbot, monkeypatch) -> None:
+    page = bench.page
+    _load_video(bench)
+    whole = page._image
+    started, go_on, read = threading.Event(), threading.Event(), maps.bead_image
+
+    def slow(*args, **kwargs):
+        started.set()
+        assert go_on.wait(60)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(maps, "bead_image", slow)
+    _choose(page, "3", "5")
+    qtbot.waitUntil(started.is_set, timeout=60_000)
+    page.last_frame.setText("9")
+    try:
+        qtbot.waitUntil(lambda: page.message.startswith("This video has"), timeout=60_000)
+    finally:
+        go_on.set()
+    bench.settle()
+    assert page.message.startswith("This video has") and page._image is whole
+
+
 def test_one_image_has_no_frames_to_choose_and_says_why(bench) -> None:
     page = bench.page
 
@@ -492,6 +531,12 @@ def test_one_image_has_no_frames_to_choose_and_says_why(bench) -> None:
     assert (request.frame_start, request.frame_stop, request.projection) == (None, None, "max")
     bench.fit()
     assert page.marks["pairs"] == len(_BEADS)
+    photo = bench.folder / "photo.tif"  # a color image has 3 axes, and no frames
+    tifffile.imwrite(photo, np.zeros((40, 50, 3), dtype=np.uint8), photometric="rgb")
+    page.set_bead_file(photo)
+    bench.settle()
+    assert reasons() == {mp.NO_IMAGE_REASON}
+    assert page.message.startswith("This file gives no map: ")
 
 
 def test_the_bead_image_service_reads_the_frames_and_counts_them(tmp_path) -> None:

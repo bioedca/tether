@@ -39,7 +39,7 @@ from tether.gui.geometry_steps import StepsEditor
 from tether.gui.registration_dialog import OverGateChoice, OverGateDialog, map_words
 from tether.gui.requirements import reason_tooltip
 from tether.services import maps as map_service
-from tether.services.base import RequestRefused
+from tether.services.base import CommandFailed, RequestRefused
 from tether.services.maps import MapCreateRequest
 from tether.services.movie_import import read_steps
 
@@ -118,10 +118,22 @@ _MARGIN = 6.0
 
 def _read_bead_file(
     source: str, frames: tuple[int, int] | None, projection: str
-) -> tuple[np.ndarray, int]:
-    """Return the image of these frames of the bead file, and how many frames it has (worker)."""
-    image = map_service.bead_image(source, frames=frames, projection=projection)
-    return image, map_service.bead_frame_count(source)
+) -> tuple[np.ndarray | None, int, str]:
+    """Return the image of these frames, the frame count, and why there is no image (worker).
+
+    One bad frame gives no image of a video, and its frames can still be chosen without it.
+    """
+    try:
+        image = map_service.bead_image(source, frames=frames, projection=projection)
+        return image, map_service.bead_frame_count(source), ""
+    except CommandFailed as error:
+        count = map_service.bead_frame_count(source)
+        try:  # refused for its range, before any frame is read, only when the file is a video
+            map_service.bead_image(source, frames=(0, count + 1))
+        except CommandFailed as refusal:
+            if count > 1 and "frame range" in str(refusal):
+                return None, count, str(error)
+        raise
 
 
 def quality_text(result: MapCreateResult, gate_px: float) -> str:
@@ -321,7 +333,7 @@ class MappingPage:
         self._source = ""
         self._mapfile: _Mapfile | None = None
         self._image: Any = None
-        self._image_of: tuple[tuple[int, int] | None, str] = (None, "max")  # its frames
+        self._image_of: tuple[tuple[int, int] | None, str] | None = None  # its frames
         self._frame_count: int | None = None  # of the bead file, None until it is read
         self._running: MapCreateRequest | None = None
         self._fitted: MapCreateRequest | None = None  # the request of the result on show
@@ -773,18 +785,19 @@ class MappingPage:
         done = outcome.state is TaskState.DONE
         if done and outcome.value[1] != self._frame_count:
             self._set_frame_count(outcome.value[1])
-        if self._evidence is not None:
-            return  # a fit that ended first shows its own image
+        if self._evidence is not None or outcome.context != self._asked_image():
+            return  # a fit that ended first shows its own image, or other frames are chosen now
         if not done:
             self._say(f"This file gives no map: {outcome.error}")
             return
         first = self._image is None
-        self._image, self._image_of = outcome.value[0], outcome.context
+        self._image, _count, problem = outcome.value
+        self._image_of = outcome.context
         self._draw()
         if first:
             self.show_whole_image()
         if self._running is None:
-            self._say(_CHECK_TEXT)
+            self._say(f"These frames give no map: {problem}." if problem else _CHECK_TEXT)
 
     def _set_frame_count(self, count: int | None) -> None:
         """Empty the fields of the frames, and turn them on for a video of ``count`` frames."""
@@ -821,6 +834,10 @@ class MappingPage:
             )
         return None if (first, last) == (1, count) else (first - 1, last)
 
+    def _asked_image(self) -> tuple[tuple[int, int] | None | str, str]:
+        """Return the frames and the projection that the fields ask for."""
+        return self._frames(), self._projection.currentData()
+
     def _frames_changed(self, *_args: object) -> None:
         self._settings_changed()
         if self._evidence is None:  # the image of a fit stays, with the spots found on it
@@ -830,18 +847,18 @@ class MappingPage:
         """Show the image of the chosen frames, or say why there is none."""
         if self._evidence is not None or self._running is not None:
             return  # the image of the fit is on show, or comes
-        frames, projection = self._frames(), self._projection.currentData()
+        frames, projection = self._asked_image()
         if isinstance(frames, str):
             self._say(frames)
-        elif self._tasks.busy or (frames, projection) != self._image_of:
+        elif self._tasks.busy or self._image is None or (frames, projection) != self._image_of:
             self._start_read(frames, projection)
         else:
             self._say(_CHECK_TEXT)
 
     def _refresh_image(self) -> None:
         """Read the image again when it is not of the chosen frames and no fit explains it."""
-        asked = (self._frames(), self._projection.currentData())
-        if self._evidence is None and self._frame_count is not None and asked != self._image_of:
+        changed = self._asked_image() != self._image_of
+        if self._evidence is None and self._frame_count is not None and changed:
             self._frames_timer.start()
 
     def _channels_changed(self, *_args: object) -> None:
