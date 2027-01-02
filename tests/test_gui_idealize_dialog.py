@@ -30,6 +30,7 @@ from test_gui_theme_controls import (  # noqa: E402
     DISABLED_FLOOR,
     ENABLED_FLOOR,
     _edge_contrast,
+    _place,
 )
 from test_services_condition_fits import A, B, C, D, store  # noqa: E402, F401 - a fixture
 from test_shell_idealize_project import _wait_for_the_fit, shell  # noqa: E402, F401 - a fixture
@@ -1219,7 +1220,8 @@ def _drawn(table):
 
 def _beside(image, box) -> str:
     """The color of the cell to the left of its *box*."""
-    return image.pixelColor(box.left() - 2, box.center().y()).name()
+    cell = _place(image, box.adjusted(-2, 0, 0, 0))
+    return image.pixelColor(cell.left(), cell.center().y()).name()
 
 
 @pytest.mark.gui
@@ -1238,12 +1240,13 @@ def test_the_box_of_each_condition_is_easy_to_see(set_theme, qtbot, store) -> No
             assert ratio >= (floor if dark else LIGHT_FRAMES[name]), (name, row)
         opened.append(_list_of_conditions(qtbot, store))
         fresh, places = _drawn(opened[-1][1])
-        assert [image.copy(box) for box in boxes] == [fresh.copy(box) for box in places], name
+        drawn = [image.copy(_place(image, box)) for box in boxes]
+        assert drawn == [fresh.copy(_place(fresh, box)) for box in places], name
 
         table.setCurrentCell(OFF, CONDITION)
         image, boxes = _drawn(table)
         # The frame is close to the color of the selection in a dark theme: the inside shows it.
-        inside = image.pixelColor(boxes[OFF].center()).name()
+        inside = image.pixelColor(_place(image, boxes[OFF]).center()).name()
         assert theme.contrast_ratio(inside, _beside(image, boxes[OFF])) >= ENABLED_FLOOR, name
 
 
@@ -1263,7 +1266,7 @@ def test_only_the_boxes_in_the_list_change(set_theme, qtbot, store) -> None:  # 
     table.setItemDelegateForColumn(CONDITION, delegate)
     assert [table.rowHeight(row) for row in range(4)] == heights
     assert before != after and before.size() == after.size()
-    places = [box.translated(table.viewport().pos()) for box in boxes]
+    places = [_place(after, box.translated(table.viewport().pos())) for box in boxes]
     changed = [
         (x, y)
         for x in range(before.width())
