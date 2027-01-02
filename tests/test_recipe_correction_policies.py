@@ -21,13 +21,14 @@ import pytest
 
 pytest.importorskip("matplotlib")
 
-from test_cli_correct import NAN, _factors  # noqa: E402, PLC2701
+from test_cli_correct import NAN, _factors, _send, _store  # noqa: E402, PLC2701
 from test_correction_versions import A, B, _conditions  # noqa: E402, PLC2701
 from test_project_gamma import _gamma_store  # noqa: E402, PLC2701
 from test_recipe import _methods, _override, _recipe, _step, _write  # noqa: E402, PLC2701
 from tether import cli  # noqa: E402
 from tether.cli import EXIT_APPROVAL_NEEDED, main  # noqa: E402
 from tether.project import approvals  # noqa: E402
+from tether.project import correction_states as cs  # noqa: E402
 from tether.project import correction_versions as cv  # noqa: E402
 from tether.project import leakage_factors as lf  # noqa: E402
 from tether.project.core import Project  # noqa: E402
@@ -222,6 +223,29 @@ def test_the_value_rule_confirms_the_given_factor_of_the_named_condition(
     assert (factors[A].alpha, factors[A].source) == (0.07, "manual")
     assert factors[A].reference == "donor-only sample, donly.tether"
     assert _approved(project) == [("alpha.confirm", A, "policy")]
+
+
+def test_a_new_run_sends_the_confirmation_event_that_failed(tmp_path, monkeypatch) -> None:
+    project = tmp_path / "exp.tether"
+    _store(project, [A, A])
+    _send(project, "finish initial curation")
+    policy = _alpha("value", alpha=0.07, source="donor-only sample, donly.tether")
+    path = _write(tmp_path, _recipe(_bleedthrough(policy)))
+
+    def no_space(*_args, **_kwargs):
+        raise OSError("no space left on device")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(cs, "send_event", no_space)
+        assert main(["run", str(path)]) == 1
+    stored = approvals.read_approvals(project)
+    assert len(stored) == 1  # the factor is confirmed, and its event is missing
+    assert cs.read_correction_state(project).state.value == "BLEEDTHROUGH_REQUIRED"
+    assert main(["run", str(path)]) == 0
+    status = cs.read_correction_state(project)
+    assert status.state.value == "GAMMA_REVIEW"
+    assert status.last.actor == cs.Actor.policy(rc.read_recipe(path).steps[0].policy.text)
+    assert approvals.read_approvals(project) == stored
 
 
 @pytest.mark.parametrize(

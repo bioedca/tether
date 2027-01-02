@@ -336,8 +336,9 @@ def confirm_by_policy(
     """Confirm the bleedthrough factor of each condition by the policy of a recipe step (#2658).
 
     ``request.condition`` names the one condition to ask for; ``None`` asks for each condition of
-    the molecules, in their order. A condition whose factor is confirmed already is kept. For
-    each other one the ``alpha.confirm`` policy decides (ADR-0102 §3): ``estimate`` confirms the
+    the molecules, in their order. A condition whose factor is confirmed already is kept, and a
+    *confirm bleedthrough factor* event that an earlier attempt failed to send is sent. For each
+    other one the ``alpha.confirm`` policy decides (ADR-0102 §3): ``estimate`` confirms the
     stored estimate of the leakage pass, and ``value`` the α that the policy gives. No estimator
     runs. The approval names the policy text, the recipe and a new bleedthrough report.
 
@@ -380,6 +381,7 @@ def _confirm_each(
     from tether.project.correction_states import Actor  # noqa: PLC0415
     from tether.project.correction_versions import keep_condition_apparent  # noqa: PLC0415
     from tether.project.leakage_factors import (  # noqa: PLC0415
+        _send_confirmation,
         approval_subject,
         missing_leakage_factors,
     )
@@ -414,7 +416,9 @@ def _confirm_each(
     apparent: list[tuple[str, str]] = []
     failed: list[str] = []
     for condition in asked:
-        if not condition.missing:
+        if (factor := condition.factor) is not None and factor.confirmed:
+            # Kept, but an event of an earlier attempt that failed is still sent.
+            _send_confirmation(held, factor.confirmed_by, factor)
             continue
         subject = approval_subject(condition.condition_id)
         if policy is None:
