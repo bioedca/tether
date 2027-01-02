@@ -2511,6 +2511,9 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 The saved file has the mode of any new file under your umask, such as 0644 under umask 022 and
 0600 under umask 077.
 
+The text output and the errors show a character that cannot be printed as text. For example, a
+line break shows as `\n` and the escape character as `\x1b`. The file keeps each name as it is.
+
 **Exit codes:**
 
 - `0`: Tether wrote the file.
@@ -2570,6 +2573,10 @@ state beside each series, and the warning names the series.
 Tether checks each series against the project. A series is missing when its project cannot be
 found or when a molecule that it names is not in the project. The application leaves a missing
 series out of the layer list and never draws it.
+
+The text output and the errors show a character that cannot be printed as text. For example, a
+line break shows as `\n` and the escape character as `\x1b`. So a name in a file from another
+person cannot act on the terminal.
 
 **Exit codes:**
 
