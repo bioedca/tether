@@ -4308,13 +4308,9 @@ class TetherShell:
             return
         self._presort_read = read
         self._show_feature_gap(path, read.needs_values)
-        if fitting and read.inputs is not None:
-            # The list waits for its first sort, and the answer would be about the old labels.
+        if fitting:  # its answer would be a refusal of the labels from before
             self._presort_token += 1
             self._rank_tasks.abandon()
-            self._fit_confirmed = True
-            self._fit_presort_read(read)
-            return
         reason, n_waiting = read.reason, 0
         if read.inputs is not None:
             reason, n_waiting = read.inputs.refusal, read.inputs.training.n_waiting
@@ -4328,8 +4324,13 @@ class TetherShell:
                 labels = "carried label waits" if n_waiting == 1 else "carried labels wait"
                 reason += f", and {n_waiting} {labels} for confirmation"
             reason += ". Press Retrain model to sort the next movies, or open the project again"
-        text = self._no_model_text(reason, read.detail)
-        panel.set_model(text if isinstance(text, str) else text.text)
+        if fitting:  # the first sort by the loaded models of the conditions still waits
+            with self._messages.behind_the_line():
+                self._apply_presort(None, reason)
+            self._sync_ranker_controls()  # the ranker is free again
+        else:
+            text = self._no_model_text(reason, read.detail)
+            panel.set_model(text if isinstance(text, str) else text.text)
         self._show_condition_model(self._molecule_list.currentRow())
 
     def _no_model_text(self, reason: str | None, detail: str | None) -> Any:
