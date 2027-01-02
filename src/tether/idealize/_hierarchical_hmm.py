@@ -73,6 +73,7 @@ class Bound(NamedTuple):
 
     @property
     def total(self) -> float:
+        """The lower bound of the log evidence, in nats: the sum of the terms."""
         return float(sum(self))
 
 
