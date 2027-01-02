@@ -64,8 +64,8 @@ a different label, find the row that describes the same method, and cite the pap
 | `vbconhmm_modelselection` | The same consensus VB-HMM, with the number of states chosen by model selection. | Bronson 2009; Verma 2024 |
 | `ebhmm` | ebFRET empirical-Bayes HMM, run in the tMAVEN sidecar. | van de Meent 2014; Verma 2024 |
 | `ebhmm_modelselection` | The same ebFRET HMM, with the number of states chosen by model selection. | van de Meent 2014; Verma 2024 |
-| `vbgmm_vbhmm` | VB-HMM seeded from a variational-Bayes Gaussian mixture, with the number of states chosen by model selection, run in the tMAVEN sidecar. | Verma 2024 |
-| `kmeans_vbhmm` | VB-HMM seeded from k-means, run in the tMAVEN sidecar. | Verma 2024 |
+| `vbgmm_vbhmm` | VB-HMM of each trace, then a variational-Bayes Gaussian mixture of the idealized levels, with its number of states chosen by model selection, run in the tMAVEN sidecar. | Verma 2024 |
+| `kmeans_vbhmm` | VB-HMM of each trace, then k-means of the idealized levels, with a fixed number of states, run in the tMAVEN sidecar. | Verma 2024 |
 | `vbgmm` | Variational-Bayes Gaussian mixture with a fixed number of states and no HMM, run in the tMAVEN sidecar. | Verma 2024 |
 | `vbFRET` (imported only) | Per-trace variational-Bayes HMM (vbFRET), fitted in standalone tMAVEN and imported into the project. | Bronson 2009; Verma 2024 |
 
