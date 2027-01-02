@@ -157,6 +157,33 @@ def test_a_preset_series_is_frozen_against_the_project(modelled, tmp_path) -> No
     assert not (tmp_path / "q.json").exists()
 
 
+def test_a_condition_preset_is_named_by_its_id_and_labelled_by_its_construct(
+    modelled, tmp_path
+) -> None:
+    # #2640: a script gives the id, and the series gets the label that a person reads.
+    from tether.project.conditions import condition_labels
+
+    project, keys = modelled
+    [(value, label)] = condition_labels(project).items()
+    assert label != value
+    out = tmp_path / "c.json"
+    saved = _save(out, project, [f"condition={value}"], plot="population_raw_fret_cloud")
+    [series] = saved.composition.series
+    assert (series.label, series.selection.name) == (label, label)
+    assert series.selection.filter.group == ("condition", value)
+    assert series.selection.molecule_keys == tuple(keys)
+
+    # A file from before the change has the id as both names, and it opens with them.
+    record = json.loads(out.read_text(encoding="utf-8"))
+    record["series"][0]["label"] = record["series"][0]["selection"]["name"] = value
+    out.write_text(json.dumps(record), encoding="utf-8")
+    opened = run(OpenCompositionRequest(path=str(out)))
+    [series] = opened.found
+    assert (series.label, series.selection.name) == (value, value)
+    assert series.selection.molecule_keys == tuple(keys)
+    assert opened.composition.to_dict() == record
+
+
 def test_missing_molecules_are_named_and_not_drawn(modelled, tmp_path) -> None:
     from tether.analysis.saved_selection import SavedSelection
 
