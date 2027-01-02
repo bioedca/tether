@@ -56,6 +56,26 @@ Two pull requests make one video. The first one has the script, and the second o
 Each final file has 1920 x 1080 pixels and 30 frames per second. Write the Tether version, the
 commit and the operating system of the recording in the second pull request.
 
+## The rule for external services
+
+- Send a script to ElevenLabs only after its pull request is merged.
+- Send no uncommitted text and no laboratory data to an external service.
+- Render on the recording machine only. Do not use the cloud render of Hyperframes.
+- Turn off the usage reports and the update check of Hyperframes for each render.
+- Do not write the ElevenLabs key in a command line, a file, a log or a comment.
+
+There is one exception. The one test request of
+[issue #1580](https://github.com/bioedca/tether/issues/1580) sends the terms of the new
+pronunciation dictionary before they are merged. The terms are public words.
+
+These conditions hold for each request to ElevenLabs:
+
+- The account has a paid plan.
+- The model is not a beta model.
+- The setting "Improve the models for everyone" of the account is off.
+- The maintainer has read the current terms of the service.
+- The terms permit a public video with the license CC BY 4.0.
+
 ## Make the narration and the text files
 
 The tool `scripts/video/narrate.py` makes the sound of each step, the captions, the chapters and
@@ -140,26 +160,6 @@ To hear a term, send one sentence of a merged page that has it:
 python scripts/video/narrate.py sample --page <page> --text "<sentence>" --voice <voice id> \
   --sounds <recordings>
 ```
-
-## The rule for external services
-
-- Send a script to ElevenLabs only after its pull request is merged.
-- Send no uncommitted text and no laboratory data to an external service.
-- Render on the recording machine only. Do not use the cloud render of Hyperframes.
-- Turn off the usage reports and the update check of Hyperframes for each render.
-- Do not write the ElevenLabs key in a command line, a file, a log or a comment.
-
-There is one exception. The one test request of
-[issue #1580](https://github.com/bioedca/tether/issues/1580) sends the terms of the new
-pronunciation dictionary before they are merged. The terms are public words.
-
-These conditions hold for each request to ElevenLabs:
-
-- The account has a paid plan.
-- The model is not a beta model.
-- The setting "Improve the models for everyone" of the account is off.
-- The maintainer has read the current terms of the service.
-- The terms permit a public video with the license CC BY 4.0.
 
 ## What the picture must not show
 
