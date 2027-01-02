@@ -59,8 +59,6 @@ def _movie(path: Path, frames: np.ndarray, **options: object) -> Path:
 def test_each_lossless_layout_reads_bit_for_bit(
     tmp_path: Path, dtype: str, options: dict[str, object]
 ) -> None:
-    if dtype == "<f4" and options.get("predictor"):
-        pytest.skip("the integer predictor does not apply to a real number")
     frames = _frames(dtype)
     byteorder = ">" if dtype[0] == ">" else "<"
     path = _movie(tmp_path / "raw.tif", frames, byteorder=byteorder, **options)
