@@ -7,7 +7,8 @@ main one. On it a person makes a channel map from a bead image or video, looks a
 and accepts the map or revises it:
 
 * **Before a fit** the page shows the bead image with the two channels marked on it, so the
-  layout is checked, and changed, before any spot is searched.
+  layout is checked, and changed, before any spot is searched. For a video, the person chooses
+  its frames and how they become one image, and the page shows that image (#2762).
 * **A fit** shows the spots of both channels, the pairs, the residual of each pair as a line
   [`RESIDUAL_SCALE`][tether.services.maps.RESIDUAL_SCALE] times as long, and the quality record.
   A fit that finds too few beads shows the spots it did find, and says what to change.
@@ -36,14 +37,17 @@ from typing import TYPE_CHECKING, Any
 
 from tether.gui.geometry_steps import StepsEditor
 from tether.gui.registration_dialog import OverGateChoice, OverGateDialog, map_words
+from tether.gui.requirements import reason_tooltip
 from tether.services import maps as map_service
-from tether.services.base import RequestRefused
+from tether.services.base import CommandFailed, RequestRefused
 from tether.services.maps import MapCreateRequest
 from tether.services.movie_import import read_steps
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from os import PathLike
+
+    import numpy as np
 
     from tether.gui.tasks import TaskOutcome
     from tether.gui.theme import Theme
@@ -54,7 +58,10 @@ __all__ = [
     "CHANNEL_TEXTS",
     "METHODS",
     "NO_FILE_TEXT",
+    "NO_IMAGE_REASON",
     "NO_PROJECT_TEXT",
+    "ONE_IMAGE_REASON",
+    "PROJECTION_TEXTS",
     "STALE_TEXT",
     "MappingPage",
     "failure_text",
@@ -70,6 +77,8 @@ CHANNEL_TEXTS: dict[str, str] = {
 }
 #: The detection methods, the default first: the methods of ``tether extract``.
 METHODS: tuple[str, ...] = ("wavelet", "intensity", "bandpass", "zmw")
+#: The text of each projection of a video, by its name in the request, the default first.
+PROJECTION_TEXTS: dict[str, str] = {"max": "maximum", "mean": "mean"}
 #: The fewest spots each channel needs for a map (``min_bead_spots``, PRD §11.2); a test keeps
 #: it equal to the core's.
 MIN_SPOTS = 6
@@ -77,6 +86,10 @@ MIN_SPOTS = 6
 NO_FILE_TEXT = (
     "Choose an image or a video of beads that show in both channels. The page then shows the "
     "two channels on it."
+)
+NO_IMAGE_REASON = "Not available: no bead image is read yet. Choose a bead file first."
+ONE_IMAGE_REASON = (
+    "Not available: the bead file is one image. Only a video has frames to choose from."
 )
 STALE_TEXT = "The settings changed. Click Fit again to see their result."
 NO_PROJECT_TEXT = (
@@ -88,10 +101,12 @@ _STEPS_TEXT = (
     "They do not change the bead image."
 )
 _STEPS_HEIGHT = 150  # px of the control of the steps in the smallest window, where it scrolls
+_CHECK_TEXT = "Check that Channels fits the image. Then click Fit."
 _WAIT_TEXT = "Wait for the running fit to finish."
 _NO_MAP_TEXT = "There is no map yet: fit one first."
 
 _POLL_MS = 50
+_FRAMES_MS = 400  # from the last key in the frame fields to the read of those frames
 _USED, _REMOVED = "Used", "Removed"
 _REMOVE_NEXT, _USE_NEXT = "To be removed", "To be used"
 _COLUMNS = ("Pair", "Donor x, y (px)", "Acceptor x, y (px)", "Residual (px)", "State")
@@ -99,6 +114,26 @@ _COLUMNS = ("Pair", "Donor x, y (px)", "Acceptor x, y (px)", "Residual (px)", "S
 _MIN_ROWS = 4
 #: The space round the whole image in its view, in pixels of the screen.
 _MARGIN = 6.0
+
+
+def _read_bead_file(
+    source: str, frames: tuple[int, int] | None, projection: str
+) -> tuple[np.ndarray | None, int, str]:
+    """Return the image of these frames, the frame count, and why there is no image (worker).
+
+    One bad frame gives no image of a video, and its frames can still be chosen without it.
+    """
+    try:
+        image = map_service.bead_image(source, frames=frames, projection=projection)
+        return image, map_service.bead_frame_count(source), ""
+    except CommandFailed as error:
+        count = map_service.bead_frame_count(source)
+        try:  # refused for its range, before any frame is read, only when the file is a video
+            map_service.bead_image(source, frames=(0, count + 1))
+        except CommandFailed as refusal:
+            if count > 1 and "frame range" in str(refusal):
+                return None, count, str(error)
+        raise
 
 
 def quality_text(result: MapCreateResult, gate_px: float) -> str:
@@ -298,6 +333,8 @@ class MappingPage:
         self._source = ""
         self._mapfile: _Mapfile | None = None
         self._image: Any = None
+        self._image_of: tuple[tuple[int, int] | None, str] | None = None  # its frames
+        self._frame_count: int | None = None  # of the bead file, None until it is read
         self._running: MapCreateRequest | None = None
         self._fitted: MapCreateRequest | None = None  # the request of the result on show
         self._result: MapCreateResult | None = None
@@ -345,6 +382,7 @@ class MappingPage:
         row.addWidget(self._source_label, 1)
         row.addWidget(choose)
         form.addRow("Bead file", row)
+        self._build_frames(form)
         self._channels = QtWidgets.QComboBox()
         for side, text in CHANNEL_TEXTS.items():
             self._channels.addItem(text, side)
@@ -428,6 +466,44 @@ class MappingPage:
         dialog.resize(1190, 680)
         self.apply_theme(theme.current())
         theme.subscribe(self.apply_theme)
+
+    def _build_frames(self, form: Any) -> None:
+        """Build the row of a video's frames: the first, the last, and the projection (#2762)."""
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        self._first_frame, self._last_frame = QtWidgets.QLineEdit(), QtWidgets.QLineEdit()
+        self._first_frame.setAccessibleName("First frame of the video")
+        self._last_frame.setAccessibleName("Last frame of the video")
+        for field in (self._first_frame, self._last_frame):  # 5 digits in the smallest window too
+            field.setMinimumWidth(field.fontMetrics().horizontalAdvance("0" * 7))
+        self._projection = QtWidgets.QComboBox()
+        for name, text in PROJECTION_TEXTS.items():
+            self._projection.addItem(text, name)
+        self._frames_tip = {
+            self._first_frame: "The first frame of the video to use, counted from 1.",
+            self._last_frame: "The last frame of the video to use. This frame is used too.",
+            self._projection: "How the frames become one image: the largest value of each "
+            "pixel, or its mean.",
+        }
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(self._first_frame, 1)
+        row.addWidget(QtWidgets.QLabel("to"))
+        row.addWidget(self._last_frame, 1)
+        label = QtWidgets.QLabel("Pro&jection")
+        label.setBuddy(self._projection)
+        row.addWidget(label)
+        row.addWidget(self._projection)
+        label = QtWidgets.QLabel("&Video frames")
+        label.setBuddy(self._first_frame)
+        form.addRow(label, row)
+        self._frames_timer = QtCore.QTimer(self._dialog)
+        self._frames_timer.setSingleShot(True)
+        self._frames_timer.setInterval(_FRAMES_MS)
+        self._frames_timer.timeout.connect(self._read_frames)
+        self._set_frame_count(None)
+        self._first_frame.textChanged.connect(self._frames_changed)
+        self._last_frame.textChanged.connect(self._frames_changed)
+        self._projection.currentIndexChanged.connect(self._frames_changed)
 
     def _build_steps(self) -> Any:
         """Build the control of the default frame steps, which takes the place of the pairs.
@@ -559,6 +635,21 @@ class MappingPage:
         return self._channels
 
     @property
+    def first_frame(self) -> Any:
+        """The field of a video's first frame, counted from 1; empty is the first one."""
+        return self._first_frame
+
+    @property
+    def last_frame(self) -> Any:
+        """The field of a video's last frame, which is used too; empty is the last one."""
+        return self._last_frame
+
+    @property
+    def projection(self) -> Any:
+        """The **Projection** list; its data is the name that the request takes."""
+        return self._projection
+
+    @property
     def method(self) -> Any:
         """The **Detection method** list."""
         return self._method
@@ -620,8 +711,8 @@ class MappingPage:
 
     @property
     def busy(self) -> bool:
-        """Whether a fit or the read of a bead image runs, its outcome not yet applied."""
-        return self._running is not None or self._tasks.busy
+        """Whether a fit or the read of a bead image runs or waits, its outcome not applied."""
+        return self._running is not None or self._tasks.busy or self._frames_timer.isActive()
 
     @property
     def marks(self) -> dict[str, int]:
@@ -670,30 +761,105 @@ class MappingPage:
         self._mapfile = None
         self._fit_button.setText("&Fit")
         self._image = None
+        self._set_frame_count(None)
         self._forget_pairs()
         self._say(f"Reading {Path(path).name}…")
+        self._start_read(None, "max")
+        return True
+
+    def _start_read(self, frames: tuple[int, int] | None, projection: str) -> None:
+        """Read the image of these frames in the background, in place of any earlier read."""
         self._tasks.abandon()
         self._tasks.start(
-            map_service.bead_image,
+            _read_bead_file,
             self._source,
-            context=self._source,
+            frames,
+            projection,
+            context=(frames, projection),
             on_finished=self._image_read,
         )
-        return True
 
     def _image_read(self, outcome: TaskOutcome) -> None:
         from tether.gui.tasks import TaskState
 
-        if outcome.context != self._source or self._evidence is not None:
-            return
-        if outcome.state is not TaskState.DONE:
+        done = outcome.state is TaskState.DONE
+        if done and outcome.value[1] != self._frame_count:
+            self._set_frame_count(outcome.value[1])
+        if self._evidence is not None or outcome.context != self._asked_image():
+            return  # a fit that ended first shows its own image, or other frames are chosen now
+        if not done:
             self._say(f"This file gives no map: {outcome.error}")
             return
-        self._image = outcome.value
+        first = self._image is None
+        self._image, _count, problem = outcome.value
+        self._image_of = outcome.context
         self._draw()
-        self.show_whole_image()
+        if first:
+            self.show_whole_image()
         if self._running is None:
-            self._say("Check that Channels fits the image. Then click Fit.")
+            self._say(f"These frames give no map: {problem}." if problem else _CHECK_TEXT)
+
+    def _set_frame_count(self, count: int | None) -> None:
+        """Empty the fields of the frames, and turn them on for a video of ``count`` frames."""
+        reason = NO_IMAGE_REASON if count is None else ONE_IMAGE_REASON if count == 1 else ""
+        self._frame_count = count
+        self._frames_timer.stop()
+        for field, tip in self._frames_tip.items():
+            field.blockSignals(True)
+            if field is self._projection:
+                field.setCurrentIndex(0)
+            else:
+                field.clear()
+                number = 1 if field is self._first_frame else count
+                field.setPlaceholderText("" if reason else str(number))
+            field.blockSignals(False)
+            field.setEnabled(not reason)
+            field.setToolTip(reason_tooltip(reason or tip))
+            field.setAccessibleDescription(reason)
+
+    def _frames(self) -> tuple[int, int] | None | str:
+        """Return the chosen frames as the request takes them, or why they are refused."""
+        texts = (self._first_frame.text().strip(), self._last_frame.text().strip())
+        count = self._frame_count
+        if count is None or not any(texts):
+            return None
+        try:
+            first, last = int(texts[0] or 1), int(texts[1] or count)
+        except ValueError:
+            first = last = 0
+        if not 1 <= first <= last <= count:
+            return (
+                f"This video has {count} frames. Give a first and a last frame from 1 to {count}, "
+                "the first one not after the last."
+            )
+        return None if (first, last) == (1, count) else (first - 1, last)
+
+    def _asked_image(self) -> tuple[tuple[int, int] | None | str, str]:
+        """Return the frames and the projection that the fields ask for."""
+        return self._frames(), self._projection.currentData()
+
+    def _frames_changed(self, *_args: object) -> None:
+        self._settings_changed()
+        if self._evidence is None:  # the image of a fit stays, with the spots found on it
+            self._frames_timer.start()
+
+    def _read_frames(self) -> None:
+        """Show the image of the chosen frames, or say why there is none."""
+        if self._evidence is not None or self._running is not None:
+            return  # the image of the fit is on show, or comes
+        frames, projection = self._asked_image()
+        if isinstance(frames, str):
+            self._say(frames)
+        elif self._tasks.busy or self._image is None or (frames, projection) != self._image_of:
+            self._start_read(frames, projection)
+        else:
+            self._say(_CHECK_TEXT)
+
+    def _refresh_image(self) -> None:
+        """Read the image again when it is not of the chosen frames and no fit explains it."""
+        changed = self._asked_image() != self._image_of
+        if self._evidence is None and self._frame_count is not None and changed:
+            self._frames_timer.start()
 
     def _channels_changed(self, *_args: object) -> None:
         # A pair is named by its place in the donor channel, which is another part of the image
@@ -727,6 +893,7 @@ class MappingPage:
         self._quality.setText("")
         self._fill_table()
         self._draw()
+        self._refresh_image()
 
     def request(self) -> MapCreateRequest | str:
         """Return the fit the page asks for, or why it is refused."""
@@ -750,11 +917,18 @@ class MappingPage:
             read_steps(steps)
         except RequestRefused as exc:
             return f"Default frame steps: {exc}."
+        frames = self._frames()
+        if isinstance(frames, str):
+            return frames
+        start, stop = frames or (None, None)
         mapfile = self._mapfile or _Mapfile("", False)
         return MapCreateRequest(
             source=self._source,
             output=mapfile.path,
             overwrite=mapfile.replace,
+            frame_start=start,
+            frame_stop=stop,
+            projection=self._projection.currentData(),
             donor_side=self._channels.currentData(),
             frame_steps=steps or None,
             detection_mode=method,
@@ -896,6 +1070,10 @@ class MappingPage:
         self._evidence = evidence
         if evidence is not None:
             self._image = evidence.image
+            start, stop = request.frame_start, request.frame_stop
+            frames = None if start is None or stop is None else (start, stop)
+            self._image_of = (frames, request.projection)
+        self._refresh_image()
         self._names = [] if evidence is None else map_service.pair_names(evidence)
         self._fill_table()
         self._draw()
@@ -1218,6 +1396,7 @@ class MappingPage:
         if self._gate_dialog is not None:
             self._gate_dialog.dismiss()
             self._gate_dialog = None
+        self._frames_timer.stop()
         self._tasks.abandon()
         self._tasks.shutdown()
         theme.unsubscribe(self.apply_theme)
