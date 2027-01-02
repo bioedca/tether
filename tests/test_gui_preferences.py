@@ -1075,13 +1075,14 @@ def test_the_window_grows_for_the_reason_of_a_refused_name_and_shrinks_after_it(
     qtbot, session_theme, tmp_path: Path, way: str
 ) -> None:
     # #2335: the rows below the reason gave up their height, and the theme preview was cut.
+    from tether.gui.screens import screen_of
     from tether.gui.shell import TetherShell
 
     with TetherShell(preferences_file=tmp_path / "p.json") as shell:
         qtbot.addWidget(shell.window)
         dialog = _open(shell, qtbot)
         # Qt opens a window at the height it asks for, up to two thirds of the screen.
-        room = dialog.screen().availableGeometry().height() * 2 // 3
+        room = screen_of(dialog).availableGeometry().height() * 2 // 3
         assert dialog.height() >= min(room, dialog.heightForWidth(dialog.width()))
         if way == "made-lower-first":
             dialog.resize(dialog.minimumSize())
