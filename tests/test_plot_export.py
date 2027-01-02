@@ -605,7 +605,12 @@ def test_render_transition_prob(tmp_path):
         np.testing.assert_array_equal(kde.get_xdata(), h.kde_x)
         np.testing.assert_array_equal(kde.get_ydata(), h.kde_y)
     assert ax.get_xlim() == pytest.approx(h.prob_range)
-    assert ax.get_xlabel() == "$P(0\\to1)$ per molecule"
+    assert ax.get_xlabel() == "Transition probability per frame"
+    assert ax.get_title() == "Transition probability per frame, $P(0\\to1)$"
+    # A title of the caller does not name the state pair, so the axis does.
+    (own,) = pe.render_transition_prob(h, title="Wild type").axes
+    assert own.get_title() == "Wild type"
+    assert own.get_xlabel() == "Transition probability per frame, $P(0\\to1)$"
     result = pe.export_figure(
         fig, tmp_path / "b3", tether_export="plot:tprob", source="s", parameters={}
     )

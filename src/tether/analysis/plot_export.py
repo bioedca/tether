@@ -2581,7 +2581,7 @@ def render_transition_prob(
     figsize: tuple[float, float] | None = None,
     own_states: bool = False,
 ) -> Figure:
-    """Render the B3 transition-probability histogram of one ``init → final`` pair.
+    """Render the B3 histogram of the transition probability per frame of one state pair.
 
     When the histogram carries a Gaussian kernel density estimate (KDE), the estimate is
     drawn over the bars.
@@ -2589,7 +2589,7 @@ def render_transition_prob(
     **Several series** are overlaid on one axis as unfilled step outlines in their
     [`series_style`][], each labeled with its label and ``N``, and the KDE of a series
     is drawn in its color. The series must be histograms of the same pair, because the
-    axis names one. With ``own_states``, the legend names the pair of each series instead.
+    figure names one. With ``own_states``, the legend names the pair of each series instead.
 
     Parameters
     ----------
@@ -2599,10 +2599,12 @@ def render_transition_prob(
         or
         [`population_transition_prob_histogram`][tether.analysis.transition_prob.population_transition_prob_histogram],
         or an ordered sequence of ``(label, histogram)`` series. A one-series sequence
-        draws the same figure as the bare histogram. A probability is unitless.
+        draws the same figure as the bare histogram. A probability is unitless, and it is
+        the probability of one frame.
     title : str or None, optional
         The axes title. The default ``None`` uses
-        ``"Transition-probability P(init → final)"``.
+        ``"Transition probability per frame, P(init → final)"``. With a title of your own, the
+        x axis names the pair.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches).
@@ -2614,7 +2616,8 @@ def render_transition_prob(
     -------
     matplotlib.figure.Figure
         A bare figure: it carries no provenance stamp, and no file is written. Pass it to
-        [`export_figure`][] to stamp it and write it.
+        [`export_figure`][] to stamp it and write it. It names no frame time, because a
+        histogram does not hold one: give this function only series of one frame time.
 
     Raises
     ------
@@ -2654,7 +2657,7 @@ def render_transition_prob(
         keys.append(("init → final pair", lambda h: (int(h.init_state), int(h.final_state))))
     _require_shared_grid(series, keys)
     first = series[0][1]
-    pair = "$P$" if own_states else f"$P({first.init_state}\\to{first.final_state})$"
+    heading, x_label = _transition_prob_words(None if own_states else first, title)
     fig = _new_figure(figsize)
     ax = fig.add_subplot()
     handles: list[Any] = []
@@ -2682,12 +2685,35 @@ def render_transition_prob(
                 alpha=0.8,
             )
     ax.set_xlim(first.prob_range)
-    ax.set_xlabel(f"{pair} per molecule")
+    ax.set_xlabel(x_label)
     ax.set_ylabel("Density" if first.density else "Counts")
-    ax.set_title(title if title is not None else f"Transition-probability {pair}")
+    ax.set_title(heading)
     _series_legend(ax, handles, loc="upper left", fontsize=8, frameon=False)
     _record_series(fig, series, display=_overlay_display(fig, len(series)))
     return fig
+
+
+#: What a transition-probability histogram draws: the probability of one frame (#2669).
+_PER_FRAME = "Transition probability per frame"
+
+
+def _transition_prob_words(
+    hist: TransitionProbHistogram | None, title: str | None
+) -> tuple[str, str]:
+    """Return the title and the x label, one of which names the state pair of ``hist``.
+
+    ``hist`` is ``None`` when each series has a pair of its own, which the legend names.
+    """
+    pair = "" if hist is None else f", $P({hist.init_state}\\to{hist.final_state})$"
+    if title is None:
+        return f"{_PER_FRAME}{pair}", _PER_FRAME
+    return title, f"{_PER_FRAME}{pair}"
+
+
+def _note_frame_time(figure: Figure, seconds: float | None) -> None:
+    """Say under the title which frame time a probability per frame is of (#2669)."""
+    said = "Frame time not verified" if seconds is None else f"Frame time {seconds:g} s, verified"
+    _note_under_title(figure.axes[0], [said])
 
 
 def _one_transition_prob(
@@ -2699,11 +2725,7 @@ def _one_transition_prob(
     """Draw a single result, the figure ``render_transition_prob`` has always drawn."""
     counts = np.asarray(hist.counts, dtype="float64")
     edges = np.asarray(hist.edges, dtype="float64")
-    heading = (
-        title
-        if title is not None
-        else f"Transition-probability $P({hist.init_state}\\to{hist.final_state})$"
-    )
+    heading, x_label = _transition_prob_words(hist, title)
 
     fig = _new_figure(figsize)
     ax = fig.add_subplot()
@@ -2717,7 +2739,7 @@ def _one_transition_prob(
             label="KDE",
         )
     ax.set_xlim(hist.prob_range)
-    ax.set_xlabel(f"$P({hist.init_state}\\to{hist.final_state})$ per molecule")
+    ax.set_xlabel(x_label)
     ax.set_ylabel("Density" if hist.density else "Counts")
     ax.set_title(heading)
     ax.annotate(
