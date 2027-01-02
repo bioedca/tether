@@ -177,6 +177,9 @@ def test_each_request_has_the_dictionary_and_an_old_sound_is_not_sent_again(
     assert narrate.main(command[:-2]) == 1
     assert sent == []
     assert narrate.main(command) == 0
+    capsys.readouterr()
+    assert narrate.main([*command[:-2], "--dry-run"]) == 0
+    assert "0 of 3 texts to send" in capsys.readouterr().out, "the count knows the voice used"
     upload, *speech = sent
     terms = {rule["string_to_replace"] for rule in upload[1]["rules"]}
     assert {"smFRET", "FRET", "TIRF", "riboswitch", "tMAVEN", "Deep-LASI", "Tether"} <= terms

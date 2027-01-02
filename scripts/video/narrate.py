@@ -211,9 +211,11 @@ def make_sounds(texts: dict[str, str], voice: str, folder: Path, sounds: Path, d
         spoken = {
             t: a for t, a in terms.items() if re.search(rf"(?<!\w){re.escape(t)}(?!\w)", text)
         }
-        made_from = digest([body, voice, settings["output_format"], spoken])
-        made = read_record(folder, name).get("made_from")
-        if made != made_from or not (folder / f"{name}.mp3").exists():
+        made = read_record(folder, name)
+        # Only a dry run can have no voice. It then counts with the voice that made the sound.
+        speaker = voice or made.get("voice", "")
+        made_from = digest([body, speaker, settings["output_format"], spoken])
+        if made.get("made_from") != made_from or not (folder / f"{name}.mp3").exists():
             todo[name] = (body, made_from)
     count = sum(len(body["text"]) for body, _ in todo.values())
     print(f"{len(todo)} of {len(texts)} texts to send, {count} characters of speech.")
@@ -232,7 +234,7 @@ def make_sounds(texts: dict[str, str], voice: str, folder: Path, sounds: Path, d
         if not times or not times["characters"]:
             raise NarrationError(f"The service gave no times for {name!r}.")
         (folder / f"{name}.mp3").write_bytes(base64.b64decode(answer["audio_base64"]))
-        record = {"made_from": made_from, "text": body["text"], "times": times}
+        record = {"made_from": made_from, "voice": voice, "text": body["text"], "times": times}
         (folder / f"{name}.json").write_text(json.dumps(record), encoding="utf-8")
         print(f"{name}: {times['character_end_times_seconds'][-1]:.2f} s")
 
