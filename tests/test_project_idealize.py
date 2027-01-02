@@ -979,6 +979,21 @@ def test_reidealize_repeats_the_max_elbo_sweep_over_the_recorded_grid(tmp_path) 
     assert stale_molecule_keys(proj, "vbconhmm") == []
 
 
+def test_a_refit_of_a_model_with_no_elbo_keeps_its_stored_state_count(tmp_path) -> None:
+    """An older Tether let such a fit select its count, and said that the ELBO did it (#936)."""
+    proj, _ = _build_store(tmp_path / "e.tether", _step_trace(1, 12), _step_trace(1, 12))
+    idealize_molecules(
+        proj, model_type="kmeans_vbhmm", nstates=2, _runner=_make_runner({2: 0.0}, [])
+    )
+    with h5py.File(proj.path, "r+") as f:
+        f["idealization/kmeans_vbhmm"].attrs["nstates_selected_by"] = "max-elbo"
+        f["idealization/kmeans_vbhmm"].attrs["elbo_by_nstates"] = '{"2": null, "3": null}'
+    calls: list = []
+    refreshed = reidealize(proj, "kmeans_vbhmm", _runner=_make_runner({2: 0.0, 3: 0.0}, calls))
+    assert (refreshed.nstates, refreshed.nstates_selected_by) == (2, "fixed")
+    assert len(calls) == 1
+
+
 def test_project_live_and_reidealize_delegators(tmp_path) -> None:
     n, t = 2, 20
     proj, keys = _build_store(tmp_path / "e.tether", _step_trace(n, t), _step_trace(n, t) * 0.5)

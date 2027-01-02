@@ -806,18 +806,23 @@ def _refuse_candidate_name(model_name: str) -> None:
 PER_TRACE_MODEL_TYPES = frozenset({"vbfret", "mlhmm"})
 
 
-def _require_state_count(model_type: str, nstates: int | None) -> None:
-    """Refuse a fit whose stored number of states would be wrong (issue #936, ADR-0185)."""
+def _has_no_elbo(model_type: str) -> bool:
+    """Whether the score of ``model_type`` is absent or a raw log-likelihood."""
     from tether.analysis.capabilities import model_family
 
+    family = model_family(model_type)
+    return family is not None and family.score in ("none", "log-likelihood")
+
+
+def _require_state_count(model_type: str, nstates: int | None) -> None:
+    """Refuse a fit whose stored number of states would be wrong (issue #936, ADR-0185)."""
     if model_type.startswith("threshold"):
         raise ValueError(
             f"model_type={model_type!r} always ends with two states, whatever nstates is, and "
             "/idealization stores one number of states, so the project cannot store it yet. Fit it "
             "with tether.idealize.run_vbfret instead."
         )
-    family = model_family(model_type)
-    if nstates is None and family is not None and family.score in ("none", "log-likelihood"):
+    if nstates is None and _has_no_elbo(model_type):
         raise ValueError(
             f"model_type={model_type!r} has no ELBO, so it cannot select a number of states: "
             "give nstates"
@@ -1710,7 +1715,9 @@ def reidealize(
     reads the stored model's molecule set + fit configuration (``model_type``,
     ``intensity_quantity``, and the state count — the same fixed ``nstates`` or a fresh
     max-ELBO sweep over the recorded grid) and re-runs [`idealize_molecules`][] with
-    ``overwrite=True``. The refreshed model's provenance hashes are recomputed from the
+    ``overwrite=True``. A model with no ELBO keeps its stored state count, also when an
+    older Tether recorded that the ELBO selected it (#936).
+    The refreshed model's provenance hashes are recomputed from the
     current corrections, so the previously-stale molecules read live again. The stored
     cohort is preserved even when one of its members is now rejected; rejection filters
     new default selections, not the explicit membership of an existing model. The cohort
@@ -1737,7 +1744,7 @@ def reidealize(
             RefitMembersMoved,
             stacklevel=2,
         )
-    if stored.nstates_selected_by == "fixed":
+    if stored.nstates_selected_by == "fixed" or _has_no_elbo(stored.model_type):
         nstates: int | None = stored.nstates
         nstates_grid = NSTATES_GRID_DEFAULT
     else:
