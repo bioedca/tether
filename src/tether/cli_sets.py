@@ -28,8 +28,10 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "add_set_add_parser",
     "add_set_create_parser",
+    "add_set_edit_parser",
     "add_set_freeze_parser",
     "add_set_group_parser",
+    "add_set_relink_parser",
     "add_set_remove_parser",
     "add_set_replicates_parser",
     "add_set_show_parser",
@@ -100,6 +102,39 @@ def add_set_create_parser(subparsers: argparse._SubParsersAction, summary: str) 
     _add_end(create)
 
 
+def add_set_edit_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register ``tether set edit`` (the ``set edit`` service command)."""
+    text = "Change the name or the settings of an analysis set. A setting not given stays as it is."
+    edit = add_form(subparsers, "set edit", summary, text)
+    edit.add_argument(**_SET)
+    edit.add_argument("--name", help="a new name, which no other set of the project has")
+    edit.add_argument("--mode", choices=MODES, help="the E values that the set is analyzed in")
+    edit.add_argument(
+        "--filter",
+        choices=FILTERS,
+        dest="molecule_filter",
+        help="the members that a freeze takes",
+    )
+    edit.add_argument(
+        "--scope", choices=SCOPES, help="whether a condition is analyzed as one, or by movie"
+    )
+    kinetic = edit.add_mutually_exclusive_group()
+    kinetic.add_argument(
+        "--kinetic",
+        action="store_const",
+        const=True,
+        help="a time or a rate is read from the set, so its movies need one frame time",
+    )
+    kinetic.add_argument(
+        "--not-kinetic",
+        action="store_const",
+        const=False,
+        dest="kinetic",
+        help="no time or rate is read from the set, so its movies can have different frame times",
+    )
+    _add_end(edit)
+
+
 def _add_members(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(**_SET)
     _add_source(parser)
@@ -157,6 +192,25 @@ def add_set_replicates_parser(subparsers: argparse._SubParsersAction, summary: s
     replicates.add_argument(**_SET)
     replicates.add_argument("table", help="the CSV file")
     _add_end(replicates)
+
+
+def add_set_relink_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register ``tether set relink`` (the ``set relink`` service command)."""
+    text = (
+        "Give an analysis set the new path of a project that moved. The checksum of the project "
+        "says whether it is the same one. Each set and each frozen version then reads it there."
+    )
+    relink = add_form(subparsers, "set relink", summary, text)
+    relink.add_argument(**_SET)
+    relink.add_argument(
+        "--from",
+        required=True,
+        dest="source",
+        metavar="PROJECT",
+        help="the earlier path of the project, as 'tether set show' prints it",
+    )
+    relink.add_argument("moved", help="the project where it is now")
+    add_json(relink)
 
 
 def add_set_freeze_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
@@ -288,6 +342,7 @@ def _overview_document(overview: SetOverview) -> dict[str, Any]:
     return {
         **_set_document(overview.analysis_set),
         "projects": {ref: str(link.path) for ref, link in overview.links.items()},
+        "counts": [{**dataclasses.asdict(p), "path": str(p.path)} for p in overview.projects],
         "versions": [_version_document(v) for v in overview.versions],
         "freeze": check
         and {
