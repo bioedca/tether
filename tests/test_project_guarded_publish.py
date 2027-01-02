@@ -42,6 +42,14 @@ pytest.importorskip("h5py")
 import h5py  # noqa: E402
 import numpy as np  # noqa: E402
 
+from test_deposits import ApprovalBeside  # noqa: E402
+from test_project_append import (  # noqa: E402, PLC2701
+    _MAT,
+    _movie_a,
+    _movie_b,
+    _options,
+    _recon_movie,
+)
 from test_project_correct import _build_store as _correct_store  # noqa: E402, PLC2701
 from test_project_correct import _set_factors  # noqa: E402, PLC2701
 from test_project_gamma import _build_store as _gamma_traces_store  # noqa: E402, PLC2701
@@ -54,7 +62,16 @@ from test_project_leakage import _cohort_store  # noqa: E402, PLC2701
 from test_project_photobleach import _build_store as _photobleach_store  # noqa: E402, PLC2701
 from test_project_photobleach import _traces_with_known_bleach  # noqa: E402, PLC2701
 from tether.imaging.extract import read_molecules  # noqa: E402
-from tether.project import lock  # noqa: E402
+from tether.io.deeplasi import read_deeplasi_mat  # noqa: E402
+from tether.io.tdat import TdatCorrections  # noqa: E402
+from tether.project import (  # noqa: E402
+    Project,
+    _guarded_publish,
+    correction_states,
+    features,
+    lock,
+    sources,
+)
 from tether.project.batch import (  # noqa: E402
     POLICY_FAIL,
     STAGE_CORRECT,
@@ -66,6 +83,11 @@ from tether.project.batch import (  # noqa: E402
     run_correct_stage,
 )
 from tether.project.correct import METHOD_CORRECTED, compute_corrected_fret  # noqa: E402
+from tether.project.extract import (  # noqa: E402
+    add_movie_to_project,
+    extract_movie,
+    reextract_movie,
+)
 from tether.project.gamma import compute_gamma  # noqa: E402
 from tether.project.idealize import (  # noqa: E402
     idealize_molecules,
@@ -74,6 +96,10 @@ from tether.project.idealize import (  # noqa: E402
 )
 from tether.project.leakage import compute_leakage_alpha  # noqa: E402
 from tether.project.photobleach import compute_photobleach  # noqa: E402
+from tether.project.reconstruct import (  # noqa: E402
+    add_reconstruction_to_project,
+    reconstruct_project,
+)
 
 _CORRECTION_COLUMNS = (
     "bleach_frames",
@@ -1974,3 +2000,263 @@ def test_a_write_outlasts_a_program_that_has_the_project_open(
     assert [type(exc) for exc in refusals] == ([PermissionError] if os.name == "nt" else [])
     assert _has_the_attribute(out)
     assert _no_stage_left(out)
+
+
+# --- #2482: a staged write holds the transition lock of the project -----------------
+
+
+def _step_cohort_store(path: Path) -> None:
+    _step_cohort_extract(None, path)
+
+
+def _older_store(path: Path) -> None:
+    from tether.io.schema import create_project
+
+    create_project(path)
+    with h5py.File(path, "r+") as f:  # as a Tether of schema version 2 wrote it
+        del f["sources"]
+        f.attrs["schema_version"] = 2
+
+
+def _movie_store(path: Path) -> None:
+    extract_movie(_movie_a(path.parent), path, options=_options())
+
+
+def _reconstruct(path: Path, movie_id: str, publish: Callable[..., object], **kwargs) -> None:
+    export = read_deeplasi_mat(_MAT)
+    movie = _recon_movie(movie_id, movie_id[-1] * 64, export.n_frames)
+    factors = TdatCorrections(0.0, 0.05, 1.2, 0.05, 0.0, 1.2)
+    publish(path, export=export, movie=movie, corrections=factors, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("build", "write"),
+    [
+        (
+            lambda p: _cohort_store(p, n_mol=12, alpha=0.1),
+            lambda p: compute_leakage_alpha(p.path, write_guard=p._assert_held_lock),
+        ),
+        (
+            lambda p: _gamma_store(p, n_mol=12),
+            lambda p: compute_gamma(p.path, write_guard=p._assert_held_lock),
+        ),
+        (
+            lambda p: _correct_store(p, n_mol=6),
+            lambda p: compute_corrected_fret(p.path, write_guard=p._assert_held_lock),
+        ),
+        (
+            _step_cohort_store,
+            lambda p: run_correct_stage(p.path, write_guard=p._assert_held_lock),
+        ),
+        (_older_store, sources.ensure_registry),
+        (
+            _movie_store,
+            lambda p: add_movie_to_project(
+                p.path,
+                _movie_b(p.path.parent),
+                options=_options(),
+                publish_guard=p._assert_held_lock,
+            ),
+        ),
+        (
+            _movie_store,
+            lambda p: reextract_movie(
+                p.path,
+                _movie_a(p.path.parent),
+                options=_options(),
+                publish_guard=p._assert_held_lock,
+            ),
+        ),
+        (
+            lambda p: _reconstruct(p, "mov-a", reconstruct_project),
+            lambda p: _reconstruct(
+                p.path,
+                "mov-b",
+                add_reconstruction_to_project,
+                publish_guard=p._assert_held_lock,
+            ),
+        ),
+    ],
+    ids=[
+        "leakage",
+        "gamma",
+        "correction",
+        "correct-stage",
+        "sources",
+        "append",
+        "re-extract",
+        "append-reconstruction",
+    ],
+)
+def test_an_approval_that_another_thread_records_during_a_staged_write_stays(
+    build: Callable[[Path], object],
+    write: Callable[[Project], object],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "x.tether"
+    build(path)
+    project = Project.open(path)
+    beside = ApprovalBeside(project, monkeypatch)
+    copy, copies = _guarded_publish.copy2, []
+
+    def copy_then_approve(source: Path, stage: Path) -> None:
+        copy(source, stage)
+        copies.append(stage)
+        if len(copies) == 1:  # the second copy is the backup before a migration
+            beside.record()
+
+    monkeypatch.setattr(_guarded_publish, "copy2", copy_then_approve)
+    project.acquire_lock()
+    try:
+        write(project)
+        beside.assert_kept()
+    finally:
+        project.release_lock()
+    assert copies
+    assert _no_stage_left(path)
+
+
+@pytest.mark.parametrize("writer", ["guarded_project_write", "write_idealization_model"])
+def test_a_staged_write_waits_for_the_transition_lock_with_no_other_lock(
+    writer: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The order of the three locks: the transition lock comes first (#2482, ADR-0112).
+
+    While the staged write waits for it, this thread takes the other two, and there is no
+    copy yet. A write that held one of them, or copied first, could wait for a thread that
+    waits for it, or publish a copy without the rows of that thread.
+    """
+    path = tmp_path / "ideal.tether"
+    project, _ = _idealize_store(path, _idealize_step_trace(2, 12), _idealize_step_trace(2, 12))
+    transition_lock = correction_states._transition_lock
+    asked = threading.Event()
+
+    def lock_and_tell(target: Path) -> correction_states._TransitionLock:
+        if threading.current_thread() is other:
+            asked.set()
+        return transition_lock(target)
+
+    def write() -> None:
+        if writer == "guarded_project_write":
+            _write_an_attribute(path, project._assert_held_lock)
+        else:
+            idealize_molecules(
+                project,
+                nstates=2,
+                write_guard=project._assert_held_lock,
+                _runner=_make_runner({2: -1.0}, []),
+            )
+
+    other = threading.Thread(target=write, daemon=True)
+    monkeypatch.setattr(correction_states, "_transition_lock", lock_and_tell)
+    held = project.acquire_lock()
+    try:
+        with transition_lock(path):
+            other.start()
+            assert asked.wait(timeout=30)
+            other.join(timeout=0.3)
+            assert other.is_alive()
+            assert _no_stage_left(path)
+            assert features.WINDOW_WRITE_GUARD.acquire(timeout=5)
+            try:
+                with lock.holding(path, held):  # it waits for at most 5 s
+                    pass
+            finally:
+                features.WINDOW_WRITE_GUARD.release()
+        other.join(timeout=30)
+        assert not other.is_alive()
+    finally:
+        project.release_lock()
+    if writer == "guarded_project_write":
+        assert _has_the_attribute(path)
+    else:
+        assert list_idealizations(path) == ["vbconhmm"]
+
+
+def test_a_staged_write_runs_in_a_thread_that_has_the_transition_lock(tmp_path: Path) -> None:
+    """The lock is reentrant, so a caller that holds it, such as an override, still writes."""
+    path = tmp_path / "x.tether"
+    _correct_store(path, n_mol=2)
+
+    def write() -> None:
+        with correction_states._transition_lock(path):
+            _write_an_attribute(path, lambda: None)
+
+    other = threading.Thread(target=write, daemon=True)  # a test that hangs still ends
+    other.start()
+    other.join(timeout=30)
+    assert not other.is_alive()
+    assert _has_the_attribute(path)
+
+
+def test_two_threads_that_nest_two_projects_in_opposite_orders_both_end(tmp_path: Path) -> None:
+    """A write inside a write of another project is refused and does not wait (#2482, ADR-0112)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import guarded_project_write
+
+    paths = [create_project(tmp_path / name) for name in ("a.tether", "b.tether")]
+    both_staged = threading.Barrier(2, timeout=30)
+    ends: list[BaseException | None] = []
+
+    def nest(outer: Path, inner: Path) -> None:
+        try:
+            with guarded_project_write(outer, write_guard=lambda: None, label="outer"):
+                both_staged.wait()
+                _write_an_attribute(inner, lambda: None)
+        except BaseException as exc:  # noqa: BLE001 - examined below
+            ends.append(exc)
+        else:
+            ends.append(None)
+
+    threads = [
+        threading.Thread(target=nest, args=order, daemon=True) for order in (paths, paths[::-1])
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads)
+    refusals = [end for end in ends if end is not None]
+    assert refusals and all(type(end) is lock.LockError for end in refusals)
+    assert "in the middle of a write" in str(refusals[0])
+    assert all(_no_stage_left(path) for path in paths)
+    for path in paths:  # both locks are free again, and a thread with none of them waits
+        _write_an_attribute(path, lambda: None)
+
+
+def test_a_forked_child_can_take_a_transition_lock_that_a_thread_of_its_parent_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real fork where the system has one; Windows has none, so the reset runs here alone."""
+    path = tmp_path / "x.tether"
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with correction_states._transition_lock(path):
+            held.set()
+            release.wait(timeout=30)
+
+    def is_free() -> bool:
+        return correction_states._transition_lock(path).acquire(blocking=False)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    assert held.wait(timeout=30)
+    if hasattr(os, "fork"):
+        pid = os.fork()
+        if pid == 0:  # pragma: no cover - the exit status is the result
+            os._exit(0 if is_free() else 1)
+        _, status = os.waitpid(pid, 0)
+        free_in_child = os.waitstatus_to_exitcode(status) == 0
+    else:
+        with monkeypatch.context() as child:
+            for name in ("_TRANSITION_LOCKS", "_TRANSITION_LOCKS_GUARD"):
+                child.setattr(correction_states, name, getattr(correction_states, name))
+            correction_states._reset_transition_locks()
+            free_in_child = is_free()
+            correction_states._transition_lock(path).release()
+    assert not is_free()  # the thread of this process still has it
+    release.set()
+    holder.join(timeout=30)
+    assert free_in_child
