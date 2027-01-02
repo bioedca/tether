@@ -19,6 +19,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 import threading
+import time
 
 import pytest
 
@@ -28,6 +29,7 @@ pytest.importorskip("skimage")
 pytest.importorskip("h5py")
 pytest.importorskip("tifffile")
 
+from _gui_harness import SectionShells  # noqa: E402
 from test_extract_into_open_project import _hold_after  # noqa: E402, PLC2701
 from test_project_append import _no_stage_left, _project_with_a, _read  # noqa: E402, PLC2701
 from tether.io.generations import read_generation  # noqa: E402
@@ -275,6 +277,52 @@ def test_a_window_that_closes_during_the_run_cancels_it(
     qtbot.waitUntil(lambda: lock.read_lock(path) is None, timeout=10_000)
     assert path.read_bytes() == before
     _no_stage_left(path)
+
+
+def test_the_harness_waits_for_a_claim_that_goes_after_the_lock_file(
+    section_shell, qtbot, tmp_path, asked, monkeypatch
+) -> None:
+    """The release after the work is on another thread, in two steps (#2787)."""
+    from tether.project import Project
+
+    shell = section_shell("curate", project=_project_with_a(tmp_path))
+    extracted, go = _hold_after(monkeypatch, "_run_pipeline")
+    release, deleted = Project.release_lock, threading.Event()
+
+    def release_then_wait(project) -> bool:
+        released = release(project)
+        deleted.set()
+        time.sleep(0.3)  # the lock file is gone, and the window still holds its claim
+        return released
+
+    monkeypatch.setattr(Project, "release_lock", release_then_wait)
+    assert _start(shell) is True
+    try:
+        qtbot.waitUntil(extracted.is_set, timeout=20_000)
+        shell.close()
+    finally:
+        go.set()
+    assert deleted.wait(20)
+    section_shell.close(shell)
+    assert not shell.holds_project_claim
+
+
+def test_the_harness_fails_when_a_window_keeps_its_claim(qtbot, tmp_path, monkeypatch) -> None:
+    from tether.gui import shell as shell_mod
+
+    shells = SectionShells(qtbot, tmp_path, lock_timeout_ms=50)
+    shell = shells("analyze")
+    key, release = shell._claimed_project_key, shell_mod._release_gui_project
+    try:
+        with pytest.raises(AssertionError, match="still holds its project claim"):
+            shells._check_released(shell, [])
+        # The window forgets its claim, and the entry of the registry stays.
+        monkeypatch.setattr(shell_mod, "_release_gui_project", lambda _key, _token: None)
+        with pytest.raises(AssertionError, match="still an owner in _GUI_PROJECT_OWNERS"):
+            shells.close(shell)
+    finally:
+        release(key, shell._project_owner_token)
+    shells.close_all()
 
 
 def test_the_menu_entry_acts_on_the_movie_of_the_selected_molecule(

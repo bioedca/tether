@@ -34,6 +34,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -240,6 +241,16 @@ class SectionShells:
         # Released: forget the paths, so a later close of this shell does not mistake the
         # lock of another shell that has since opened the same file for a leak of this one.
         opened.clear()
+
+        # The claim goes after the lock file, and on another thread when work ran at the close,
+        # so wait for it as well (#2787). The checks below name what did not go.
+        def claim_gone() -> bool:
+            with shell_mod._GUI_PROJECT_OWNERS_LOCK:
+                owners = list(shell_mod._GUI_PROJECT_OWNERS.values())
+            return not shell.holds_project_claim and shell._project_owner_token not in owners
+
+        with suppress(WaitTimeout):
+            self._qtbot.waitUntil(claim_gone, timeout=self._lock_timeout_ms)
         assert not shell.holds_project_claim, "the shell still holds its project claim"
         assert shell._project_owner_token not in shell_mod._GUI_PROJECT_OWNERS.values(), (
             "the shell is still an owner in _GUI_PROJECT_OWNERS"
