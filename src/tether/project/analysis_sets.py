@@ -494,6 +494,14 @@ class AnalysisSetVersion:
         ]
         if problems:
             raise ValueError(f"{label} cannot be read from each project: {'; '.join(problems)}")
+        paths = [self._path_of(ref, links) for ref in refs]
+        twice = [p for i, p in enumerate(paths) if any(_same_file(p, q) for q in paths[:i])]
+        if twice:  # a key is looked up by file, so each of the references would give all keys
+            raise ValueError(
+                f"{label} names one project file two times ({_named(p.name for p in twice)}), and "
+                "a molecule is not counted two times: keep one of the two in the set, and freeze "
+                "the set again"
+            )
         owns = _same_file(self.owner_path, project.path)
         return PooledProjects(
             project,

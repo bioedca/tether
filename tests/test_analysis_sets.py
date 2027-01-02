@@ -714,6 +714,25 @@ def test_projects_that_were_linked_again_are_opened_again(owner, tmp_path) -> No
     assert histogram(series.source(project), molecule_keys=series).n_molecules == 8
 
 
+def test_two_references_that_become_one_file_are_not_read_two_times(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    copy = tmp_path / "copy.tether"
+    shutil.copy(other.path, copy)
+    first, second = (sets.link_project(project, p) for p in (other.path, copy))
+    series = _grouped(project, {OWNER: keys, first: theirs[:1], second: theirs[1:]})
+    source = series.source(project)
+    assert histogram(source, molecule_keys=series).n_molecules == 8
+    copy.unlink()
+    os.link(other.path, copy)
+    for read in (
+        lambda: histogram(source, molecule_keys=series),
+        lambda: series.source(project),
+    ):
+        with pytest.raises(ValueError, match="one project file two times"):
+            read()
+
+
 def test_a_fit_of_a_set_with_no_molecule_of_its_owner_is_read(owner, tmp_path, monkeypatch) -> None:
     from test_scan import _Sidecar, service  # noqa: PLC0415 - it imports this module
     from tether.idealize.supervisor import ProbeResult  # noqa: PLC0415
