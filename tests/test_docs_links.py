@@ -32,11 +32,12 @@ is the version ``requirements-docs.txt`` pins for the docs build (#1013). The mo
 stdlib only (``re``, ``html.parser``, ``pathlib``), like ``tests/test_adr_index.py``:
 ``python-markdown`` is not in the base conda-lock, so it cannot be imported on the 3-OS
 ``test`` matrix. ``mkdocs.yml`` names the Markdown extensions in ``_EXTENSIONS`` (#186):
-``toc`` with permalinks, ``tables``, ``admonition``, ``pymdownx.superfences``,
-``pymdownx.tabbed``, ``attr_list`` and ``md_in_html``, the ``pymdownx`` ones from
-pymdown-extensions 14.0.1, which ``requirements-docs.txt`` pins too. A test below fails if
-the two lists differ. What this module promises is narrower than "the renderer's verdict on
-any page". It promises this:
+``toc`` with permalinks, ``tables``, ``admonition``, ``pymdownx.highlight``,
+``pymdownx.superfences``, ``pymdownx.tabbed``, ``attr_list`` and ``md_in_html``, the
+``pymdownx`` ones from pymdown-extensions 14.0.1, which ``requirements-docs.txt`` pins too.
+``pymdownx.highlight`` changes only the HTML of a code block, which the model does not read.
+A test below fails if the two lists differ. What this module promises is narrower than "the
+renderer's verdict on any page". It promises this:
 
 * the forms listed below are modelled, most of them with Python-Markdown's own regular
   expressions and procedures, copied and named. Each is pinned here by a test whose page
@@ -207,6 +208,7 @@ _EXTENSIONS: tuple[tuple[str, dict[str, object]], ...] = (
     ("toc", {"permalink": True}),
     ("tables", {}),
     ("admonition", {}),
+    ("pymdownx.highlight", {"pygments_lang_class": True}),
     ("pymdownx.superfences", {}),
     ("pymdownx.tabbed", {"alternate_style": True}),
     ("attr_list", {}),
@@ -2684,8 +2686,8 @@ _EXTENSION_ROWS = [
     pytest.param(
         "!!! note\n    ```\n    [t][nokey]\n    ```\n",
         [],
-        '<p class="admonition-title">Note</p>\n<div class="highlight"><pre><span></span><code>'
-        "[t][nokey]",
+        '<p class="admonition-title">Note</p>\n<div class="language-text highlight"><pre>'
+        "<span></span><code>[t][nokey]",
         id="a-fence-in-an-admonition-is-code",
     ),
     pytest.param(
@@ -2809,7 +2811,7 @@ _EXTENSION_ROWS = [
     pytest.param(
         "```\nc\n```\n---\n",
         [f"docs/a.md:6: {_NO}a setext underline right after a fence, which makes it a heading"],
-        '<h2 id="c"><div class="highlight">',
+        '<h2 id="c"><div class="language-text highlight">',
         id="refused-an-underline-after-a-fence",
     ),
 ]

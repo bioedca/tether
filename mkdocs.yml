@@ -108,11 +108,15 @@ plugins:
 # the two differ: check the model against a real render before you change the list. The
 # pymdownx ones come from pymdown-extensions, pinned in requirements-docs.txt. Pages use
 # two kinds of callout only, note and warning (docs/stylesheets/site.css gives their look).
+# superfences loads pymdownx.highlight by itself. It is named only for its one setting, which puts
+# the language of a code block into its class, so that docs/stylesheets/site.css can show it (#1557).
 markdown_extensions:
   - toc:
       permalink: true
   - tables
   - admonition
+  - pymdownx.highlight:
+      pygments_lang_class: true
   - pymdownx.superfences
   - pymdownx.tabbed:
       alternate_style: true

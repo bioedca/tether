@@ -14,6 +14,8 @@ heading font and new images, so these tests keep that sentence true:
 * the home page shows the lockup once for each scheme, with alternative text;
 * pages write two kinds of callout only, a note and a warning, and the stylesheet gives them
   brand grays and no state color, with each text at 7:1 or more on the page ground (#186);
+* each part of the code and the head of a table have 7:1 or more on the tile, each language of a
+  code block has a name, and the beam row has the nine dots of the mark (#1557);
 * no stylesheet under ``docs/`` and no theme override under ``overrides/`` loads a font, an
   image, a stylesheet or a script from another host;
 * the **built** site does the same, page by page. That test reads the folder that
@@ -40,14 +42,16 @@ Stdlib plus PyYAML (base lock and the docs toolchain both carry it).
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
+import math
 import os
 import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
 import pytest
 import yaml
@@ -62,6 +66,7 @@ FONT_FILES = ("RedHatDisplay-Medium.ttf", "RedHatDisplay-Bold.ttf")
 BRAND_CSS = DOCS / "assets" / "brand" / "brand.css"
 SITE_CSS = DOCS / "stylesheets" / "site.css"
 TOKENS_CSS = DOCS / "stylesheets" / "tokens.css"
+BRANDKIT = _REPO / "scripts" / "brand" / "brandkit.py"
 SCRIPT_CHECK_DOCS_SITE = _REPO / "scripts" / "check_docs_site.py"
 TOKENS = _REPO / "src" / "tether" / "gui" / "assets" / "brand" / "tokens.json"
 #: The two kinds of callout that a page may write (#186).
@@ -325,11 +330,14 @@ def _scheme_colors(scheme: str) -> dict[str, str]:
     return found
 
 
-def _callout_rules() -> str:
-    """The callout section of site.css, after its opening comment."""
-    _, found, rest = SITE_CSS.read_text(encoding="utf-8").partition("Callouts (#186)")
-    assert found, "site.css has no callout section"
-    return rest.split("*/", 1)[1]
+def _part_rules(part: str) -> str:
+    """The rules of one part in site.css: what follows its comment, up to the next part (#1557)."""
+    text = SITE_CSS.read_text(encoding="utf-8")
+    names = "Code|Code block|Table|Callout|Tabs in the text|Picture|Beam row"
+    parts = re.split(rf"^(?:/\*| \*) ({names}):", text, flags=re.M)
+    found = [body for name, body in zip(parts[1::2], parts[2::2], strict=True) if name == part]
+    assert len(found) == 1, (part, parts[1::2])
+    return re.sub(r"/\*.*?\*/", "", found[0].split("*/", 1)[1], flags=re.S)
 
 
 def test_pages_write_the_two_kinds_of_callout_only() -> None:
@@ -343,33 +351,104 @@ def test_pages_write_the_two_kinds_of_callout_only() -> None:
 
 def test_a_warning_differs_from_a_note_without_a_hue() -> None:
     """Line, icon and label tell the two kinds apart. Each color is a brand gray (Q3 of #671)."""
-    rules = _callout_rules()
-    grays = set(json.loads(TOKENS.read_text(encoding="utf-8"))["neutral"].values())
-    assert set(re.findall(r"#[0-9a-fA-F]{6}\b", rules)) <= grays
-    assert set(re.findall(r"var\((--[\w-]+)\)", rules)) == {
-        "--md-default-fg-color",
-        "--md-default-fg-color--light",
-        "--md-text-font-family",
-        "--tether-callout-line",
+    rules = _part_rules("Callout")
+    assert not re.search(r"#[0-9a-fA-F]{3}|rgb|hsl", rules)  # each color is a token
+    colors = set(re.findall(r"(?:color|border[\w-]*):[^;]*var\((--[\w-]+)\)", rules))
+    assert colors == {
+        "--tether-line-strong",
+        "--tether-strong",
+        "--tether-text",
+        "--tether-text-muted",
     }
+    grays = set(json.loads(TOKENS.read_text(encoding="utf-8"))["neutral"].values())
     for scheme in ("default", "slate"):
-        assert _scheme_colors(scheme)["--tether-callout-line"] in grays, scheme
-    # The warning's own rule, not the one it shares with the note: a 4 px line in the strong
-    # color, which is the text color.
-    (warning,) = re.findall(r"(?<!,\n)\.md-typeset \.admonition\.warning \{(.*?)\}", rules, re.S)
-    assert "border-inline-start: 4px solid var(--md-default-fg-color);" in warning
+        assert {_scheme_colors(scheme)[name] for name in colors} <= grays, scheme
+    # The note's line is thin. The warning's own rule gives 4 px in the strong color.
+    assert "border-inline-start: 2px solid var(--tether-line-strong);" in rules
+    (warning,) = re.findall(r"^\.md-typeset \.admonition\.warning \{(.*?)\}", rules, re.S | re.M)
+    assert "border-inline-start: 4px solid var(--tether-strong);" in warning
 
 
 @pytest.mark.parametrize("scheme", ["default", "slate"])
 def test_each_text_in_a_callout_has_7_to_1_on_the_page_ground(scheme: str) -> None:
-    rules = _callout_rules()
+    rules = _part_rules("Callout")
     assert "background-color: transparent;" in rules  # the callout sits on the page ground
     texts = set(re.findall(r"(?<![-\w])color:\s*var\((--[\w-]+)\)", rules))
-    assert texts == {"--md-default-fg-color", "--md-default-fg-color--light"}
+    assert texts == {"--tether-text", "--tether-text-muted"}
     colors = _scheme_colors(scheme)
-    ground = colors["--md-default-bg-color"]
+    ground = colors["--tether-page"]
     for name in (*sorted(texts), "--md-typeset-a-color"):  # a link in a callout too
         assert _contrast(colors[name], ground) >= 7, (scheme, name, colors[name], ground)
+
+
+# --- Code blocks, tables and the beam row (#1557) ------------------------------------------------
+
+#: The variables that color a part of the code in Zensical 0.1.8 (``--md-code-hl-…-color`` of its
+#: palette stylesheet). Each one that site.css leaves out keeps the theme's hue.
+CODE_COLORS = (
+    *("comment", "constant", "function", "generic", "keyword", "name", "number"),
+    *("operator", "punctuation", "special", "string", "variable"),
+)
+
+
+@pytest.mark.parametrize("scheme", ["default", "slate"])
+def test_code_and_table_heads_have_7_to_1_on_the_tile(scheme: str) -> None:
+    code = dict(re.findall(r"(--md-code-[\w-]+):\s*var\((--[\w-]+)\);", _part_rules("Code")))
+    assert code["--md-code-bg-color"] == "--tether-tile"
+    names = ["--md-code-fg-color", *(f"--md-code-hl-{part}-color" for part in CODE_COLORS)]
+    head = re.search(r" th \{(.*?)\}", _part_rules("Table"), re.S)
+    assert head and "background-color: var(--tether-tile);" in head.group(1)
+    (head_text,) = re.findall(r"(?<![-\w])color:\s*var\((--[\w-]+)\)", head.group(1))
+    colors = _scheme_colors(scheme)
+    for name in {*(code[name] for name in names), head_text}:
+        assert _contrast(colors[name], colors["--tether-tile"]) >= 7, (scheme, name)
+
+
+def test_each_language_of_a_code_block_has_a_name() -> None:
+    """A page that writes a new language after a fence needs a line for it in site.css.
+
+    The setting of ``pymdownx.highlight`` in ``mkdocs.yml`` gives the block its class.
+    """
+    assert {"pymdownx.highlight": {"pygments_lang_class": True}} in _config()["markdown_extensions"]
+    languages = {"pycon", "python"}  # the examples and the signatures of the API reference
+    for page in sorted(DOCS.rglob("*.md")):
+        if page != DOCS / "PRD.md":  # not a page of the site
+            text = page.read_text(encoding="utf-8")
+            languages |= set(re.findall(r"^[ >]*(?:```+|~~~+) *([\w+#.-]+)", text, re.M))
+    named = re.findall(
+        r'^\.language-([\w-]+) \{ --tether-code-language: "[^"]+"; \}$',
+        _part_rules("Code block"),
+        re.M,
+    )
+    assert len(named) == len(set(named))
+    assert languages <= set(named), sorted(languages - set(named))
+
+
+def test_the_beam_row_has_the_nine_dots_of_the_mark() -> None:
+    """The dots of the row are those of mark 42a, and the section rule stays as the kit draws it."""
+    # brandkit.py imports a font shaper that the base lock does not have, so read its geometry.
+    source = ast.parse(BRANDKIT.read_text(encoding="utf-8"))
+    wanted = {"WT", "DOT_X", "dot_r"}
+    nodes = [
+        node
+        for node in source.body
+        if getattr(node, "name", None) in wanted
+        or (isinstance(node, ast.Assign) and {getattr(t, "id", "") for t in node.targets} & wanted)
+    ]
+    kit: dict = {"math": math}
+    exec(compile(ast.Module(nodes, []), str(BRANDKIT), "exec"), kit)
+    rules = _part_rules("Beam row")
+    (image,) = re.findall(r'url\("data:image/svg\+xml,([^"]+)"\)', rules)
+    dots = re.findall(r"<circle cx='([\d.]+)' r='([\d.]+)'/>", unquote(image))
+    assert len(dots) == 9
+    assert [(float(x), float(r)) for x, r in dots] == [
+        (x - kit["DOT_X"][0], pytest.approx(kit["dot_r"](x), abs=5e-4)) for x in kit["DOT_X"]
+    ]
+    (view,) = re.findall(r"viewBox='-3 -7.5 (\d+) (\d+)'", unquote(image))
+    assert f"width: {view[0]}px;" in rules and f"height: {view[1]}px;" in rules
+    assert not re.search(
+        r"\bhr\b", re.sub(r"/\*.*?\*/", "", SITE_CSS.read_text("utf-8"), flags=re.S)
+    )
 
 
 # --- The built site ----------------------------------------------------------------------------
@@ -558,7 +637,8 @@ def test_the_built_site_uses_the_brand_on_every_page(built_site: Path) -> None:
         assert (built_site / name).read_bytes() == (DOCS / name).read_bytes(), name
     built_css = built_site / "stylesheets" / "site.css"
     for url in css_loads(built_css.read_text(encoding="utf-8")):
-        assert (built_css.parent / url).resolve().is_file(), url
+        # The beam row is a data: image, which the stylesheet carries itself (#1557).
+        assert url.startswith("data:") or (built_css.parent / url).resolve().is_file(), url
 
 
 def test_the_built_site_passes_the_guard_of_the_published_site(built_site: Path) -> None:

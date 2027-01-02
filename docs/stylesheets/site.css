@@ -67,52 +67,264 @@
 }
 
 /*
- * Callouts (#186). A page writes `!!! note` or `!!! warning` and no other kind. The design
- * record (docs/maintainers/site-design.md, "Callout") gives a callout three parts: a vertical
- * line, an icon and a label. The brand has no state color, so these rules replace Material's
- * blue and orange. A warning differs from a note by its heavier, darker line, its icon and
- * its label, and never by a hue. The callout sits on the page ground, so each text in it has
- * the contrast that it has on the page: text 17.8:1 (light) and 16.3:1 (dark), label 7.6:1
- * and 9.5:1. tests/test_docs_site_brand.py computes these. #1557 gives the final style.
+ * The parts of a page (#1557), as docs/maintainers/site-design.md gives them. Each color, corner
+ * and space is a token of tokens.css, and no part tells two things apart by a hue. This section
+ * replaces the first callout style of #186.
  */
-[data-md-color-scheme="default"] {
-  --tether-callout-line: #b6bdc2; /* the "strong line" of the design: the rule of a note */
+
+/*
+ * Code: the ground of a block is the tile, and each part of the code has the text color or the
+ * muted color. Material's hues are not colors of the brand, and some have less than 7:1 on the
+ * tile. In a console block the commands are thus darker than the prompts and the output.
+ */
+[data-md-color-scheme] {
+  --md-code-bg-color: var(--tether-tile);
+  --md-code-fg-color: var(--tether-text);
+  --md-code-hl-color: var(--tether-strong);
+  --md-code-hl-color--light: var(--tether-code-ground);
+  --md-code-hl-name-color: var(--tether-text);
+  --md-code-hl-keyword-color: var(--tether-text);
+  --md-code-hl-function-color: var(--tether-text);
+  --md-code-hl-constant-color: var(--tether-text);
+  --md-code-hl-variable-color: var(--tether-text);
+  --md-code-hl-string-color: var(--tether-text);
+  --md-code-hl-number-color: var(--tether-text);
+  --md-code-hl-special-color: var(--tether-text);
+  --md-code-hl-operator-color: var(--tether-text);
+  --md-code-hl-punctuation-color: var(--tether-text);
+  --md-code-hl-comment-color: var(--tether-text-muted);
+  --md-code-hl-generic-color: var(--tether-text-muted);
+  --md-typeset-table-color: var(--tether-line);
+  --md-typeset-table-color--light: var(--tether-tile);
 }
-[data-md-color-scheme="slate"] {
-  --tether-callout-line: #4b535a;
+
+/*
+ * Code block: a tile with a top row for the language and the copy control. The signature of an
+ * API object (.doc-signature) is not a code block of a page: #1560 styles it.
+ */
+.md-typeset div.highlight:not(.doc-signature) {
+  position: relative;
+  margin: var(--tether-space) 0;
+  background-color: var(--tether-tile);
+  border-radius: var(--tether-corner-small);
 }
-.md-typeset .admonition.note,
-.md-typeset .admonition.warning {
-  color: var(--md-default-fg-color);
+.md-typeset div.highlight:not(.doc-signature) > pre {
+  position: static; /* the copy control takes its place from the tile, not from the code */
+  margin: 0;
+}
+.md-typeset pre > code {
+  font-size: var(--tether-code-size);
+  border-radius: var(--tether-corner-small);
+}
+.md-typeset div.highlight:not(.doc-signature) > pre > code {
+  background-color: transparent; /* the round corners are those of the tile */
+  padding: calc(var(--tether-space) / 2) var(--tether-space) var(--tether-space);
+}
+.md-typeset div.highlight:not(.doc-signature)::before {
+  display: block;
+  padding: calc(var(--tether-space) / 2) calc(3 * var(--tether-space)) 0 var(--tether-space);
+  font-size: var(--tether-label-size);
+  color: var(--tether-text-muted);
+  content: var(--tether-code-language, "Code");
+}
+/*
+ * The name of each language that a page writes after a fence. pymdownx.highlight puts the
+ * language in the class (mkdocs.yml). tests/test_docs_site_brand.py finds a language with no name.
+ */
+.language-bash { --tether-code-language: "Bash"; }
+.language-console { --tether-code-language: "Console"; }
+.language-json { --tether-code-language: "JSON"; }
+.language-markdown { --tether-code-language: "Markdown"; }
+.language-powershell { --tether-code-language: "PowerShell"; }
+.language-pycon { --tether-code-language: "Python"; }
+.language-python { --tether-code-language: "Python"; }
+.language-sh { --tether-code-language: "Shell"; }
+.language-text { --tether-code-language: "Text"; }
+.language-toml { --tether-code-language: "TOML"; }
+.md-typeset div.highlight:not(.doc-signature) .md-code__nav {
+  top: calc(var(--tether-space) / 4);
+  right: calc(var(--tether-space) / 2);
+  background-color: transparent;
+}
+.md-typeset .md-code__button {
+  color: var(--tether-text-muted);
+}
+.md-typeset .md-code__button:is(:hover, :focus-visible) {
+  color: var(--tether-text);
+}
+
+/*
+ * Table: a thin border, round corners and a head on a tile. The theme's script puts each table in
+ * a frame (.md-typeset__scrollwrap). The border is on the frame, so a wide table moves inside it
+ * and the page does not. With no script, the table is its own frame.
+ */
+.md-typeset table:not([class]) {
+  font-size: 0.87em;
+  line-height: 1.5;
+  background-color: transparent;
+  border: 1px solid var(--tether-line);
+  border-radius: var(--tether-corner-small);
+}
+.md-typeset .md-typeset__scrollwrap,
+.md-typeset .admonition .md-typeset__scrollwrap {
+  width: fit-content;
+  max-width: 100%;
+  margin: var(--tether-space) 0;
+  border: 1px solid var(--tether-line);
+  border-radius: var(--tether-corner-small);
+}
+.md-typeset .md-typeset__table,
+.md-typeset .admonition .md-typeset__table {
+  display: block;
+  padding: 0;
+  margin: 0;
+}
+.md-typeset .md-typeset__table table:not([class]) {
+  display: table;
+  width: 100%;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+}
+.md-typeset table:not([class]) :is(th, td) {
+  max-width: var(--tether-measure);
+  padding: calc(var(--tether-space) / 2); /* one unit between the texts of two columns */
+}
+.md-typeset table:not([class]) th {
+  color: var(--tether-text);
+  background-color: var(--tether-tile);
+}
+
+/*
+ * On a phone, a table of four columns or more does not fit. So each column gets the width of its
+ * text, up to 16 em, and the table moves in its frame.
+ */
+@media screen and (max-width: 44.984375em) {
+  .md-typeset .md-typeset__table table:not([class]):has(th:nth-child(4)) {
+    width: max-content;
+    max-width: none;
+  }
+  .md-typeset table:not([class]):has(th:nth-child(4)) :is(th, td) {
+    max-width: 16em;
+  }
+}
+
+/*
+ * Callout: a vertical line, an icon and a label on the ground of the page. A page writes
+ * `!!! note` or `!!! warning` and no other kind (#186). A warning differs from a note by its
+ * heavier line, its icon and its label.
+ */
+.md-typeset .admonition:is(.note, .warning) {
+  padding: 0 var(--tether-space);
+  margin: calc(2 * var(--tether-space)) 0;
+  font-size: 1em;
+  color: var(--tether-text);
   background-color: transparent;
   border: 0;
-  border-inline-start: 2px solid var(--tether-callout-line);
+  border-inline-start: 2px solid var(--tether-line-strong);
   border-radius: 0;
   box-shadow: none;
 }
-/* The rule of a warning: 4 px in the strong color, which is the text color. */
 .md-typeset .admonition.warning {
-  border-inline-start: 4px solid var(--md-default-fg-color);
+  border-inline-start: 4px solid var(--tether-strong);
 }
-.md-typeset .admonition.note:focus-within,
-.md-typeset .admonition.warning:focus-within {
-  box-shadow: none;
-}
-/* The label: Red Hat Display 700 in capitals, 0.74 of the body text (0.85rem, tokens.css). */
-.md-typeset .admonition.note > .admonition-title,
-.md-typeset .admonition.warning > .admonition-title {
-  font-family: "Red Hat Display", var(--md-text-font-family);
-  font-size: 0.629rem;
-  font-weight: 700;
-  letter-spacing: 0.17em;
+.md-typeset .admonition:is(.note, .warning) > .admonition-title {
+  padding: 0;
+  padding-inline-start: calc(2 * var(--tether-space));
+  margin: 0;
+  font-family: var(--tether-heading-font);
+  font-size: var(--tether-label-size);
+  font-weight: var(--tether-label-weight);
+  letter-spacing: var(--tether-label-spacing);
   text-transform: uppercase;
-  color: var(--md-default-fg-color--light);
+  color: var(--tether-text-muted);
   background-color: transparent;
 }
-/* The icon: Material's own pencil and triangle, in the label color and the strong color. */
-.md-typeset .admonition.note > .admonition-title::before {
-  background-color: var(--md-default-fg-color--light);
+/* The icon: Material's own pencil and triangle. */
+.md-typeset .admonition:is(.note, .warning) > .admonition-title::before {
+  top: 0;
+  inset-inline-start: 0;
+  background-color: var(--tether-text-muted);
 }
 .md-typeset .admonition.warning > .admonition-title::before {
-  background-color: var(--md-default-fg-color);
+  background-color: var(--tether-strong);
+}
+.md-typeset .admonition:is(.note, .warning) > .admonition-title + * {
+  margin-top: calc(var(--tether-space) / 2);
+}
+html .md-typeset .admonition:is(.note, .warning) > :last-child {
+  margin-bottom: 0;
+}
+
+/*
+ * Tabs in the text: a row of names on a thin line, with a line in the strong color below the
+ * current name. The theme's script moves that line; its own color and height are right.
+ */
+.md-typeset .tabbed-set {
+  margin: var(--tether-space) 0;
+}
+.md-typeset .tabbed-labels {
+  box-shadow: 0 -1px var(--tether-line) inset;
+}
+.md-typeset .tabbed-labels > label {
+  font-size: 0.87em;
+  color: var(--tether-text-muted);
+}
+.md-typeset .tabbed-labels:not(.tabbed-labels--linked) > label,
+.md-typeset .tabbed-labels--linked > label > a {
+  padding: calc(var(--tether-space) / 2) var(--tether-space);
+}
+/* The theme's script makes each name a link to its tab. The line of the row shows the current one. */
+.md-typeset .tabbed-labels > label > a {
+  text-decoration: none;
+}
+.md-typeset .tabbed-set > input:focus-visible ~ .tabbed-labels {
+  outline: 2px solid var(--tether-strong);
+  outline-offset: 2px;
+}
+.md-typeset .tabbed-block > :first-child {
+  margin-top: var(--tether-space);
+}
+
+/* Picture: the picture and its caption on a tile. */
+.md-typeset figure {
+  max-width: 100%;
+  padding: var(--tether-space);
+  margin: calc(2 * var(--tether-space)) 0;
+  text-align: start;
+  background-color: var(--tether-tile);
+  border-radius: var(--tether-corner-tile);
+}
+.md-typeset figcaption {
+  max-width: var(--tether-measure);
+  margin: var(--tether-space) 0 0;
+  font-size: 0.87em;
+  font-style: normal;
+  line-height: 1.5;
+  color: var(--tether-text-muted);
+}
+
+/*
+ * Beam row: the nine dots of mark 42a below the page title, with the sizes that dot_r() of
+ * scripts/brand/brandkit.py gives. tests/test_docs_site_brand.py compares the two. The text of
+ * some records makes a second h1 by accident, and it gets no row.
+ */
+:root {
+  --tether-beam-row: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-3 -7.5 126 15'%3E%3Ccircle cx='0' r='2.679'/%3E%3Ccircle cx='15' r='3.626'/%3E%3Ccircle cx='30' r='5.17'/%3E%3Ccircle cx='45' r='6.774'/%3E%3Ccircle cx='60' r='7.478'/%3E%3Ccircle cx='75' r='6.774'/%3E%3Ccircle cx='90' r='5.17'/%3E%3Ccircle cx='105' r='3.626'/%3E%3Ccircle cx='120' r='2.679'/%3E%3C/svg%3E");
+}
+.md-content__inner > h1:first-of-type::after {
+  display: block;
+  width: 126px;
+  height: 15px;
+  margin-top: var(--tether-space);
+  content: "";
+  background-color: var(--tether-strong);
+  -webkit-mask: var(--tether-beam-row) 0 0 / 100% 100% no-repeat;
+  mask: var(--tether-beam-row) 0 0 / 100% 100% no-repeat;
+}
+/* A phone has no pointer to show the link of the title, and the hidden link can take a line. */
+@media screen and (max-width: 44.984375em) {
+  .md-content__inner > h1 > .headerlink {
+    display: none;
+  }
 }
