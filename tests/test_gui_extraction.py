@@ -1297,6 +1297,8 @@ def test_swapped_halves_are_a_warning_that_names_the_pages_controls(
         assert (ex.MAKE_MAP_MENU in remedy) is (source == "map-file")
         # A fit alone does not change **Map file**, so the button that does is named.
         assert ("click Use in extraction" in remedy) is (source == "map-file")
+        # This stand-in wrote no project to read the side from, so the line says where to see it.
+        assert "set Donor half to the half where the Movie panel of Curate shows" in remedy
         return
     # The values that the remedy gives are values of the form, and they exchange the halves.
     for name in _REMEDY_OPTIONS[source]:
@@ -1309,6 +1311,74 @@ def test_swapped_halves_are_a_warning_that_names_the_pages_controls(
         assert options.donor_side == "right"
     else:
         assert options.channel_layout == summary.channel_layout.exchanged()
+
+
+def _spots_movie(donor_xy, acceptor_xy):
+    from types import SimpleNamespace
+
+    xy = (np.asarray(points, dtype=float).reshape(-1, 2) for points in (donor_xy, acceptor_xy))
+    return SimpleNamespace(movie_id="m", **dict(zip(("donor_xy", "acceptor_xy"), xy, strict=True)))
+
+
+@pytest.mark.parametrize("source", ["map-file", "tmap"])
+@pytest.mark.parametrize(
+    ("donor", "acceptor", "half", "given"),
+    [
+        (_DONOR, _ACCEPTOR, "right", "set Donor half to right. Then"),
+        (_ACCEPTOR, _DONOR, "left", "set Donor half to left. Then"),
+        # One molecule, whose acceptor is a little to the side in the other half.
+        ([[10, 60]], [[10.4, 12]], "top", "to top-bottom and Donor half of the layout to top. "),
+        ([[10, 12]], [[9.6, 60]], "bottom", "Channel layout to top-bottom and Donor half of the "),
+        # Channels that are not apart, and a movie with no spots, name no half.
+        ([[10, 12], [50, 12]], [[40, 12], [80, 12]], None, "Movie panel of Curate shows the acc"),
+        ([], [], None, "set Donor half to the half where the Movie panel of Curate shows the acc"),
+    ],
+)
+def test_the_remedy_beside_a_map_names_the_half_of_its_acceptor(
+    monkeypatch, source, donor, acceptor, half, given
+) -> None:
+    """Donor half is for a native fit, and a map names no option: its spots tell (#2650)."""
+    from types import SimpleNamespace
+
+    from tether.services import movies
+
+    found = SimpleNamespace(movies=(_spots_movie(donor, acceptor),))
+    monkeypatch.setattr(movies, "read_project_movies", lambda _path: found)
+    summary = _swapped_summary(source)
+    assert ex.mapped_acceptor_half(summary) == half
+    assert ex.mapped_acceptor_half(dataclasses.replace(summary, movie_id="another")) is None
+    remedy = ex.swapped_remedy(summary, donor_side="left", map_file="beads.npz", acceptor_half=half)
+    assert given in remedy
+    _names_no_command(remedy)
+
+
+def test_a_native_fit_reads_no_project_for_its_remedy() -> None:
+    assert ex.mapped_acceptor_half(_swapped_summary("no layout")) is None
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("donor_side", ["left", "right"])
+def test_following_the_remedy_of_a_map_exchanges_the_halves(
+    page, qtbot, tmp_path, monkeypatch, donor_side
+) -> None:
+    """A real extraction with a map file: the side the line gives is the other half (#2650)."""
+    from tether.imaging.calibrate import save_map
+    from tether.project import extract as core
+
+    options = ExtractOptions(donor_side=donor_side)
+    map_path = save_map(
+        preview_extraction(_movie_array(), options=options).registration, tmp_path / "beads.npz"
+    )
+    swapped = DonorSideCheck(verdict="swapped", n_molecules=9, n_consistent=1, n_swapped=8)
+    monkeypatch.setattr(core, "_run_donor_side_check", lambda _traces: swapped)
+    page.features_box.setChecked(False)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_registration("map-file", map_path)
+    assert page.extract(tmp_path / "x.tether") is True
+    _wait(qtbot, page)
+    other = "right" if donor_side == "left" else "left"
+    assert f" and set Donor half to {other}. Then" in page.donor_side_label.text()
 
 
 @pytest.mark.parametrize("source", list(_REMEDY_OPTIONS))
@@ -1349,7 +1419,19 @@ def test_the_menus_have_the_entries_that_the_remedy_names(section_shell) -> None
     rows = [label.text() for label in mapping.dialog.findChildren(QtWidgets.QLabel)]
     # The Import dock has controls of the same names, so the window comes first.
     assert "C&hannels" in rows
-    assert f"choose {ex.MAKE_MAP_MENU}; in that window, set Channels to the other order" in remedy
+    assert f"choose {ex.MAKE_MAP_MENU}; in that window, first choose the bead file" in remedy
+    assert "then set Channels to the other order, fit again" in remedy
+    # It opens with no bead file, and the remedy says so in the words of the window (#2650).
+    (bead_file,) = (
+        label
+        for label in mapping.dialog.findChildren(QtWidgets.QLabel)
+        if label.accessibleName() == "Bead file"
+    )
+    buttons = [
+        b.text().replace("&", "") for b in mapping.dialog.findChildren(QtWidgets.QPushButton)
+    ]
+    assert "Bead file" in rows and "Choose…" in buttons
+    assert f"with Choose… if Bead file shows {bead_file.text()}, then" in remedy
     assert f"click {mapping.use_button.text().replace('&', '')}. " in remedy
 
 

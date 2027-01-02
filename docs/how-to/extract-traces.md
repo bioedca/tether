@@ -225,7 +225,8 @@ When the extraction ends, the **Extraction result** panel shows. Check four thin
       change and extract the movie again under another project name. In place of that, you can
       [exchange the halves from Curate](#correct-a-movie-whose-halves-are-swapped). For a movie
       of the open project, the line tells you to do so. That keeps your settings and your
-      labels, with a channel map too. Then change the control before the next movie.
+      labels, with a channel map too. Then change the control before the next movie. With a
+      channel map, the line gives [two ways](#when-the-halves-of-a-channel-map-look-swapped).
     - `Donor side, inconclusive:`. The check cannot decide, which is usual with low FRET, with no
       acceptor or with few molecules. Do
       [the check on a few traces](#when-the-donor-side-check-cannot-decide).
@@ -243,7 +244,9 @@ molecule selected.
 
 The option **Compute the feature values after the extraction** is on by default. Tether then
 computes the values that the ranker and **Find similar traces** read. **Open in Curate** shows when
-they are ready.
+they are ready. If Tether cannot compute them, the first line of the panel ends with
+`Feature values not computed:` and the reason. The window holds that line as a warning until you
+click **Dismiss** in the status bar.
 
 An extraction applies one tag, and only when the registration is over the gate and you accept
 it. The panel lists it with this line:
@@ -411,6 +414,23 @@ When the donor bleaches first, both traces fall together.`
     - The other trace never reaches background. That can be a change of FRET state too.
 
 A conclusive result does not add the next check.
+
+### When the halves of a channel map look swapped
+
+A channel map says where the donor half is, so **Donor half** does not change a run that uses one.
+The warning then gives two ways. Use one of them:
+
+- Correct the map. For a `.tmap`, the line says: `check the channel order of the .tmap`. For a
+  channel map file, it sends you to **Calibration → Make channel map…**. If you made the map in an
+  earlier session, that window has no bead file. So the line says: `first choose the bead file with
+  Choose… if Bead file shows None chosen`. Then set **Channels** to the other order, fit again and
+  click **Use in extraction**.
+- Use no map. In **Registration**, choose **Native fit from the movie's own spots**. Then set
+  **Donor half** to the side that the line gives. That is the half where the map put the
+  acceptor. The channels of some maps are one above the other. The line then names **Channel
+  layout** and **Donor half of the layout** instead. If Tether cannot read the half from the
+  spots, the line sends you to the **Movie** panel of Curate. Look there for the half with the
+  acceptor spots of this movie.
 
 ### Correct a movie whose halves are swapped
 
