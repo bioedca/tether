@@ -55,7 +55,12 @@ class ApproveResult:
 
 
 def run(request: ApproveRequest) -> ApproveResult:
-    """Record the approval; refuse a bad step, subject or report before any write."""
+    """Record the approval; refuse a bad step, subject or report before any write.
+
+    The report is read and the approval stored in one hold of
+    [`evidence_guard`][tether.services.correction_commands.evidence_guard], so no ``tether
+    correct report`` replaces a file between the two (#2734).
+    """
     from tether.project.approvals import (  # noqa: PLC0415
         APPROVAL_STEPS,
         record_approval,
@@ -64,6 +69,7 @@ def run(request: ApproveRequest) -> ApproveResult:
     from tether.project.core import Project  # noqa: PLC0415
     from tether.project.labels import default_labeler  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
+    from tether.services.correction_commands import evidence_guard  # noqa: PLC0415
     from tether.services.recipe import stopped_recipe  # noqa: PLC0415
 
     if request.step not in APPROVAL_STEPS:
@@ -90,16 +96,17 @@ def run(request: ApproveRequest) -> ApproveResult:
     try:
         recipe = stopped_recipe(project.path, step=request.step, subject=request.subject)
         sha, version = recipe if recipe is not None else ("", 0)
-        approval = record_approval(
-            project,
-            step=request.step,
-            subject=request.subject,
-            by="person",
-            actor=name,
-            report=request.report,
-            recipe_sha256=sha,
-            recipe_version=version,
-        )
+        with evidence_guard(project.path):
+            approval = record_approval(
+                project,
+                step=request.step,
+                subject=request.subject,
+                by="person",
+                actor=name,
+                report=request.report,
+                recipe_sha256=sha,
+                recipe_version=version,
+            )
     except (LockError, OSError, ValueError) as exc:
         raise CommandFailed(str(exc)) from exc
     finally:

@@ -1134,7 +1134,33 @@ def test_a_confirmation_waits_while_a_report_is_placed(
     assert "cannot be the evidence" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("step", ["alpha.confirm", "gamma.approve"])
+def test_tether_approve_waits_while_a_report_is_placed(
+    tmp_path, capsys, monkeypatch, short_wait
+) -> None:
+    """#2734: the approval reads the files after the report wrote both, and never one of each."""
+    path, given, _confirm = _with_report(tmp_path)
+    approve = ("approve", path, "alpha.confirm", "--subject", A, "--report", given)
+    real, results = cc._refuse_report_files, []
+
+    def then_approve(files, project):  # noqa: ANN001, ANN202
+        real(files, project)
+        results.append(_main(*approve))
+
+    def check_first(files, project):  # noqa: ANN001, ANN202
+        real(files, project)
+        monkeypatch.setattr(cc, "_refuse_report_files", then_approve)
+
+    monkeypatch.setattr(cc, "_refuse_report_files", check_first)
+    assert _main("correct", "report", path, "gamma", "-o", given) == 0
+    assert results == [1]
+    assert "timed out" in capsys.readouterr().err
+    assert not read_approvals(path)
+    assert _main(*approve) == 0
+    (approval,) = read_approvals(path)
+    assert dict(approval.report) == _files(given.parent)
+
+
+@pytest.mark.parametrize("step", ["alpha.confirm", "gamma.approve", "tether approve"])
 def test_a_report_replaces_no_file_while_a_decision_records_it(
     tmp_path, capsys, monkeypatch, short_wait, step
 ) -> None:
@@ -1147,6 +1173,9 @@ def test_a_report_replaces_no_file_while_a_decision_records_it(
         given = tmp_path / "gamma" / "g.json"
         assert _main("correct", "report", path, "gamma", "-o", given) == 0
         decide = ("correct", "approve", path, "--report", given)
+    elif step == "tether approve":  # #2734
+        step = "alpha.confirm"
+        decide = ("approve", path, step, "--subject", A, "--report", given)
     kept, real, results = _files(given.parent), approvals._new_approval, []
 
     def then_report(**kwargs):  # noqa: ANN003, ANN202
@@ -1182,7 +1211,7 @@ def test_a_report_needs_neither_the_writer_lock_nor_the_folder_of_the_project(
     def no_access(_path):  # noqa: ANN001, ANN202
         raise PermissionError("the folder is read-only")
 
-    monkeypatch.setattr(cc, "_evidence_guard", no_access)
+    monkeypatch.setattr(cc, "evidence_guard", no_access)
     assert _main("correct", "report", path, "gamma", "-o", given.with_name("b.json")) == 0
     assert _main("correct", "report", path, "blocked", "-o", given) == 1
     assert "the folder is read-only; try again, or give another" in capsys.readouterr().err
