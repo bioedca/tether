@@ -11,7 +11,8 @@ the same public traces, with the same settings and seed, must agree within
 * the fit that Tether makes through its sidecar, as `run_vbfret` returns it.
 
 Agreement shows that Tether passes the data, the settings and the result through unchanged. It
-does not show that the model is right, or that two seeds agree.
+does not show that the model is right, or that two seeds agree. ``tests/test_parity.py`` checks the
+committed file and the limits in the base matrix.
 
 The state variances of ``vbgmm_vbhmm`` are **not** compared. tMAVEN divides them by the count of
 all frames, and their row waits for the decision on #2186.
@@ -19,12 +20,10 @@ all frames, and their row waits for the decision on #2186.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import subprocess
 import sys
-from copy import deepcopy
 from pathlib import Path
 
 import h5py
@@ -97,6 +96,7 @@ def _tether_fit(family: str, record: dict, out: Path) -> dict:
             key: f["model/frac" if key == "all" else f"model/trace_level/{key}/frac"][()]
             for key in sets
         }
+    of_traces = [] if per_trace else [t.elbo for t in model.trace_level.values()]
     paths = {}
     for molecule, path in result.state_paths.items():
         means = (model if per_trace is None else per_trace[molecule]).means
@@ -105,7 +105,7 @@ def _tether_fit(family: str, record: dict, out: Path) -> dict:
     return {
         "states": {
             key: standalone.states(
-                m.means, m.variances, populations[key], m.norm_tmatrix, m.elbo
+                m.means, m.variances, populations[key], m.norm_tmatrix, m.elbo, of_traces
             )
             for key, m in sets.items()
         },
@@ -113,8 +113,13 @@ def _tether_fit(family: str, record: dict, out: Path) -> dict:
     }
 
 
+@pytest.fixture(params=TYPES)
+def family(request) -> str:
+    """One family. A fixture, because the gate's stand-in takes no argument."""
+    return request.param
+
+
 @requires_sidecar
-@pytest.mark.parametrize("family", TYPES)
 def test_tether_and_standalone_tmaven_agree_at_the_same_seed(
     family, reference, tmp_path, capsys
 ) -> None:
@@ -135,49 +140,3 @@ def test_tether_and_standalone_tmaven_agree_at_the_same_seed(
             print(f"\n{line}", file=sys.stderr, flush=True)
     past = {name: standalone.past_limit(gaps) for name, gaps in found.items()}
     assert not any(past.values()), f"{family}: past the limit: {past}"
-
-
-def test_the_reference_names_the_committed_inputs_and_the_pinned_tmaven(reference) -> None:
-    assert list(reference["families"]) == list(TYPES)
-    assert REPO / reference["input"]["path"] == SMD
-    for made_from in (reference["input"], reference["lock"]):
-        content = (REPO / made_from["path"]).read_bytes()
-        assert hashlib.sha256(content).hexdigest() == made_from["sha256"], made_from["path"]
-    workflow = (REPO / ".github" / "workflows" / "sidecar.yml").read_text(encoding="utf-8")
-    pin = workflow.split("tmaven.git@", 1)[1].split('"', 1)[0]
-    assert len(pin) >= 7
-    assert reference["tmaven_commit"].startswith(pin)
-    for family, record in reference["families"].items():
-        assert record["settings"] == standalone.FAMILIES[family][1]
-        assert len({row["seed"] for row in record["seed_spread"]}) >= 5
-        assert record["seed_spread"][0]["seed"] == record["seed"]
-
-
-@pytest.mark.parametrize("output", [*standalone.LIMITS, "state_counts", "frames"])
-def test_a_change_past_the_limit_of_one_output_is_found(reference, output) -> None:
-    """Each output is moved to just past its limit, and only its own limit reports it."""
-    values = reference["families"]["vbfret"]["values"]
-    changed = deepcopy(values)
-    trace = next(k for k, s in values["states"].items() if len(s["means"]) == 2)
-    state = changed["states"][trace]
-    if output == "frames":
-        runs = changed["paths"][trace].split()
-        first, length = runs[0].split("*")
-        runs[0] = f"{1 - int(first)}*1 {first}*{int(length) - 1}"
-        changed["paths"][trace] = " ".join(runs)
-    elif output == "state_counts":
-        state["means"].append(2.0)
-    else:
-        kind, limit = standalone.LIMITS[output]
-        move = 1.01 * limit
-        if output == "score":
-            state[output] *= 1 + move
-        elif output == "transition_matrix":
-            state[output][0][0] += move
-        else:
-            state[output][0] += move * (state[output][0] if kind == "relative" else 1)
-    assert standalone.past_limit(standalone.differences(values, values)) == {}
-    past = standalone.past_limit(standalone.differences(values, changed))
-    assert output in past
-    if output != "state_counts":  # a set with another count has no output to compare
-        assert set(past) == {output}

@@ -39,10 +39,13 @@ LOCK = "sidecar/conda-lock.yml"
 
 #: The limits, written before the first run. The state mean (FRET), the relative score, the state
 #: counts and the state paths are card ``b6-reference-values``; the others are the text of #949.
-#: ``relative`` limits divide by the reference value. Counts and paths must be equal.
+#: ``relative`` limits divide by the reference value. Counts and paths must be equal. A family
+#: with shared states also has the score of the VB-HMM of each trace; their sum is the score that
+#: a model scan shows for ``kmeans_vbhmm``, and it has the limit of a score.
 LIMITS = {
     "means": ("absolute", 1e-6),
     "score": ("relative", 1e-6),
+    "trace_score_sum": ("relative", 1e-6),
     "variances": ("relative", 1e-6),
     "populations": ("absolute", 1e-6),
     "transition_matrix": ("absolute", 1e-6),
@@ -83,7 +86,7 @@ def run_lengths(path) -> str:
     return " ".join(f"{path[s]}*{n}" for s, n in zip(starts, lengths))  # noqa: B905 - same size
 
 
-def states(means, variances, populations, transition_matrix, score) -> dict:
+def states(means, variances, populations, transition_matrix, score, trace_scores=()) -> dict:
     """Return the outputs of one set of states, from the lowest mean to the highest."""
     means = np.asarray(means, dtype="float64")
     order = np.argsort(means, kind="stable")
@@ -93,6 +96,7 @@ def states(means, variances, populations, transition_matrix, score) -> dict:
         "populations": np.asarray(populations)[order].tolist(),
         "transition_matrix": np.asarray(transition_matrix)[np.ix_(order, order)].tolist(),
         "score": None if score is None else float(score),
+        "trace_score_sum": float(sum(trace_scores)) if len(trace_scores) else None,
     }
 
 
@@ -101,7 +105,8 @@ def differences(reference: dict, values: dict, skip: tuple[str, ...] = ()) -> di
 
     Both arguments are the ``values`` of one fit. ``state_counts`` is the number of sets of
     states (the ensemble, or a trace) with another count, and ``frames`` the number of frames in
-    another state. ``skip`` names the outputs that are not compared.
+    another state. Each frame of a path whose states have another count is in another state, as
+    in ADR-0110. ``skip`` names the outputs that are not compared.
     """
     out = dict.fromkeys([name for name in LIMITS if name not in skip], 0.0)
     out.update(state_counts=0, frames=0)
@@ -125,17 +130,21 @@ def differences(reference: dict, values: dict, skip: tuple[str, ...] = ()) -> di
             worst = float(np.max(gap))
             out[name] = max(out[name], worst if np.isfinite(worst) else float("inf"))
     for key, text in reference["paths"].items():
-        out["frames"] += _frames_apart(text, values["paths"][key])
+        of = key if key in mine else "all"
+        same = len(mine[of]["means"]) == len(theirs[of]["means"])
+        out["frames"] += _frames_apart(text, values["paths"][key], same)
     return out
 
 
-def _frames_apart(a: str, b: str) -> float:
+def _frames_apart(a: str, b: str, same_count: bool) -> float:
     def frames(text):
         runs = [run.split("*") for run in text.split()]
         return np.repeat([int(s) for s, _ in runs], [int(n) for _, n in runs])
 
     x, y = frames(a), frames(b)
-    return float("inf") if x.size != y.size else int((x != y).sum())
+    if x.size != y.size:
+        return float("inf")
+    return int((x != y).sum()) if same_count else x.size
 
 
 def past_limit(found: dict) -> dict:
@@ -162,7 +171,8 @@ def _fit(maven, family: str, seed: int) -> dict:
     if method is not None:
         getattr(modeler, method)()
         m = modeler.model
-        ensemble = states(m.mean, m.var, m.frac, m.norm_tmatrix, _last(m.likelihood))
+        of_traces = [_last(t.likelihood) for t in m.trace_level.values()]
+        ensemble = states(m.mean, m.var, m.frac, m.norm_tmatrix, _last(m.likelihood), of_traces)
         rank = np.argsort(np.argsort(m.mean, kind="stable"))
         return {
             "type": m.type,
@@ -181,9 +191,7 @@ def _fit(maven, family: str, seed: int) -> dict:
     out = {"type": "trace level", "states": {}, "paths": {}}
     for i in ran:
         t = traces[str(i)]
-        out["states"][str(i)] = states(
-            t.mean, t.var, t.frac, t.norm_tmatrix, _last(t.likelihood)
-        )
+        out["states"][str(i)] = states(t.mean, t.var, t.frac, t.norm_tmatrix, _last(t.likelihood))
         # tMAVEN stores the level of each frame, which is exactly one of the means.
         level = idealized[i, pre[i] : post[i], None] == np.sort(t.mean)
         if not (level.sum(1) == 1).all():

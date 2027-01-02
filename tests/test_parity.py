@@ -14,12 +14,15 @@ test runs one.
 
 from __future__ import annotations
 
+import hashlib
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+import _tmaven_standalone_child as standalone
 from tether.idealize import (
     NO_STATE,
     ParityMetrics,
@@ -996,3 +999,81 @@ def test_state_paths_of_an_ensemble_model_use_the_shared_means():
     paths = _state_paths_from_model(model)
     assert paths[0].tolist() == [0, 1, NO_STATE]
     assert paths[1].tolist() == [1, 0, 0]
+
+
+# --------------------------------------------------------------------------- #
+# The reference of the same-seed checks with standalone tMAVEN (#949).         #
+# tests/test_parity_composites_sidecar.py makes the values again and compares. #
+# --------------------------------------------------------------------------- #
+
+REPO = FROZEN_JSON.parents[1]
+COMPOSITES_JSON = REPO / "tests" / "reference_data" / "tmaven_composites_parity.json"
+
+
+def _sha256(path: Path) -> str:
+    """The checksum of the committed bytes (Git can check a text file out with CRLF)."""
+    content = path.read_bytes()
+    if path.suffix != ".hdf5":
+        content = content.replace(b"\r\n", b"\n")
+    return hashlib.sha256(content).hexdigest()
+
+
+def test_the_standalone_reference_is_bound_to_its_inputs_settings_and_pin():
+    reference = json.loads(COMPOSITES_JSON.read_text(encoding="utf-8"))
+    for made_from in (reference["input"], reference["lock"]):
+        assert _sha256(REPO / made_from["path"]) == made_from["sha256"], made_from["path"]
+    workflow = (REPO / ".github" / "workflows" / "sidecar.yml").read_text(encoding="utf-8")
+    pin = workflow.split("tmaven.git@", 1)[1].split('"', 1)[0]
+    assert len(pin) >= 7 and reference["tmaven_commit"].startswith(pin)
+    assert set(reference["families"]) == {"kmeans_vbhmm", "vbgmm_vbhmm", "vbfret"}
+    for family, record in reference["families"].items():
+        assert record["settings"] == standalone.FAMILIES[family][1]
+        seeds = [row["seed"] for row in record["seed_spread"]]
+        assert seeds[0] == record["seed"] and len(set(seeds)) >= 5
+
+
+def test_no_limit_of_the_same_seed_checks_is_wider_than_the_accepted_one():
+    assert {limit for _, limit in standalone.LIMITS.values()} == {1e-6}
+
+
+@pytest.mark.parametrize("output", [*standalone.LIMITS, "state_counts", "frames"])
+def test_a_change_just_past_the_limit_of_one_output_is_reported(output):
+    """One output of the committed fit is moved, and only the limit of that output reports it."""
+    reference = json.loads(COMPOSITES_JSON.read_text(encoding="utf-8"))
+    values = reference["families"]["vbgmm_vbhmm"]["values"]
+    changed = deepcopy(values)
+    state = changed["states"]["all"]
+    if output == "frames":
+        molecule, path = next(iter(values["paths"].items()))
+        first, length = path.split()[0].split("*")
+        moved = f"{1 - int(first)}*1 {first}*{int(length) - 1}"
+        changed["paths"][molecule] = path.replace(path.split()[0], moved, 1)
+    elif output == "state_counts":
+        state["means"].append(2.0)
+    else:
+        kind, limit = standalone.LIMITS[output]
+        holder, key = state, output
+        while isinstance(holder[key], list):
+            holder, key = holder[key], 0
+        holder[key] += 1.01 * limit * (abs(holder[key]) if kind == "relative" else 1)
+    assert standalone.past_limit(standalone.differences(values, values)) == {}
+    past = set(standalone.past_limit(standalone.differences(values, changed)))
+    if output == "state_counts":  # states that do not match one to one agree in no output
+        assert past == {*standalone.LIMITS, "state_counts", "frames"}
+    else:
+        assert past == {output}
+
+
+def test_an_output_that_is_not_compared_or_not_finite_never_reads_as_agreement():
+    reference = json.loads(COMPOSITES_JSON.read_text(encoding="utf-8"))
+    values = reference["families"]["vbgmm_vbhmm"]["values"]
+    changed = deepcopy(values)
+    changed["states"]["all"]["variances"][0] = NAN
+    assert set(standalone.past_limit(standalone.differences(values, changed))) == {"variances"}
+    assert "variances" not in standalone.differences(values, changed, skip=("variances",))
+    del changed["paths"]["0"]
+    assert set(standalone.past_limit(standalone.differences(values, changed))) == {
+        *standalone.LIMITS,
+        "state_counts",
+        "frames",
+    }

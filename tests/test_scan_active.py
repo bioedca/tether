@@ -31,6 +31,7 @@ from test_scan import (  # noqa: E402, F401, PLC2701
     frozen,
     sidecar,
 )
+from tether.analysis import capabilities  # noqa: E402
 from tether.analysis.capabilities import NO_PARITY_EVIDENCE  # noqa: E402
 from tether.analysis.rate_bounds import model_rate_bounds  # noqa: E402
 from tether.analysis.score_context import (  # noqa: E402
@@ -225,7 +226,14 @@ def test_two_score_types_are_refused_and_kmeans_is_never_ranked(frozen, sidecar)
         compare.rank(path, [f.name for f in kmeans])
 
 
-def test_a_family_with_no_parity_evidence_keeps_its_mark(frozen, sidecar) -> None:  # noqa: F811
+def test_a_family_with_no_parity_evidence_keeps_its_mark(
+    frozen,  # noqa: F811
+    sidecar,  # noqa: F811
+    monkeypatch,
+) -> None:
+    # Each family of a scan has a check now (#949), so this one loses its record of it here.
+    unchecked = replace(capabilities.model_family("kmeans_vbhmm"), parity_evidence=None)
+    monkeypatch.setitem(capabilities._BY_TYPE, "kmeans_vbhmm", unchecked)
     path, _ = frozen
     service.run(_request(path, families=("vbconhmm", "kmeans_vbhmm"), nstates=(2,)))
     marks = {f.context.family: f.parity for f in compare.compare_fits(path)}
