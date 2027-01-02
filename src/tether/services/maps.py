@@ -60,6 +60,7 @@ __all__ = [
     "MapShowRequest",
     "MapShowResult",
     "accept_map",
+    "bead_frame_count",
     "bead_image",
     "channel_rectangles",
     "current_names",
@@ -323,18 +324,40 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
     return dataclasses.replace(made, evidence=result.evidence)
 
 
-def bead_image(source: str | os.PathLike[str]) -> np.ndarray:
+def bead_image(
+    source: str | os.PathLike[str],
+    *,
+    frames: tuple[int, int] | None = None,
+    projection: str = "max",
+) -> np.ndarray:
     """Return the image that a map of the bead file ``source`` is made on, before any fit (#917).
 
-    It is read as [`run`][] reads it with the defaults of [`MapCreateRequest`][]. Raises
-    [`CommandFailed`][tether.services.base.CommandFailed] for a file that gives no map.
+    It is read as [`run`][] reads it. For a video, ``frames`` is the ``frame_start`` and the
+    ``frame_stop`` of a [`MapCreateRequest`][] (``None`` = every frame) and ``projection`` its
+    ``projection`` (#2762). Raises [`CommandFailed`][tether.services.base.CommandFailed] for a
+    file that gives no map, and for frames that the video does not hold.
     """
     from tether.imaging.beadmap import BeadMapError, bead_image_from_file  # noqa: PLC0415
 
     try:
-        return bead_image_from_file(source)
+        return bead_image_from_file(source, frames=frames, projection=projection)
     except (BeadMapError, OSError, ValueError) as exc:
         raise CommandFailed(str(exc)) from exc
+
+
+def bead_frame_count(source: str | os.PathLike[str]) -> int:
+    """Return how many frames the bead file ``source`` holds, ``1`` for one image (#2762).
+
+    For a file that [`bead_image`][] reads; only such a file has frames to choose.
+    """
+    import tifffile  # noqa: PLC0415
+
+    try:
+        with tifffile.TiffFile(source) as tif:
+            shape = tif.series[0].shape
+    except (OSError, ValueError, tifffile.TiffFileError) as exc:
+        raise CommandFailed(f"could not read the bead file {Path(source).name}: {exc}") from exc
+    return int(shape[0]) if len(shape) == 3 else 1
 
 
 def channel_rectangles(

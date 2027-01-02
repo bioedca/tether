@@ -516,7 +516,7 @@ shows the spots that it did find and says what to change. No file is written.
 
 <a id="choose-the-frames-of-a-bead-video"></a>
 
-**To choose the frames of a bead video**, use the row **Video frames**:
+The row **Video frames** sets the frames that Tether uses from a bead video:
 
 - Type the first and the last frame, counted from 1. Both are used. An empty field means the
   first or the last frame of the video.
