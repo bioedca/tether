@@ -27,6 +27,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -558,19 +559,52 @@ def test_a_layer_by_condition_finds_its_series_of_a_version(one, tmp_path, saved
     assert drawn == [(names[0], 2), (names[1], 4)]
 
 
+def _named(composition: str, label: str) -> str:
+    """Give the one layer of the file ``composition`` the name ``label``."""
+    record = json.loads(Path(composition).read_text(encoding="utf-8"))
+    record["series"][0]["label"] = label
+    Path(composition).write_text(json.dumps(record), encoding="utf-8")
+    return composition
+
+
 def test_a_layer_by_condition_takes_no_group_that_lacks_its_condition(one, tmp_path) -> None:
     wild, mutant = _label(one, "a", "WT"), _label(one, "b", "G7A")
     composition = _saved(one, series=(f"condition={wild}",))
-    _freeze(one, "split", WT=[mutant], other=[wild])
+    _freeze(one, "split", **{"WT": [mutant], "other": [wild]})
+    _freeze(one, "second", **{"WT (2)": [mutant], "other": [wild]})
     out = tmp_path / "out" / "fig.svg"
-    said = f"no series 'WT' with the condition '{wild}'; it has 'other', 'WT'"
-    with pytest.raises(RequestRefused, match=said):
-        _plot(composition, out, analysis_set="split")
+    # The window adds " (2)" to the name of a layer that another layer has, so that is no choice.
+    for analysis_set, label in (("split", "WT"), ("second", "WT (2)")):
+        said = f"no series '{label}' with the condition '{wild}'; it has 'other', '{label}'"
+        with pytest.raises(RequestRefused, match=re.escape(said)):
+            _plot(_named(composition, label), out, analysis_set=analysis_set)
     assert _files(out.parent) == {}
+    # A name that a person gave the layer chooses the group with that name, as before.
+    _freeze(one, "chosen", mutant=[mutant], other=[wild])
+    _plot(_named(composition, "mutant"), tmp_path / "named" / "fig.svg", analysis_set="chosen")
+    _named(composition, "WT")
     # A group with the name of the layer is its series when it holds the condition.
     _freeze(one, "pooled", WT=[wild, mutant])
     result = _plot(composition, out, analysis_set="pooled")
     assert [len(e.molecule_ids) for e in result.outcome.molecules] == [6]
+
+
+def test_a_condition_of_another_project_gives_no_group_to_a_layer(one, tmp_path) -> None:
+    # The group "WT" holds the condition in the linked project only, and a figure reads the owner.
+    wild, mutant = _label(one, "a", "WT"), _label(one, "b", "G7A")
+    two = _store(tmp_path / "two", "two", "aac")
+    assert _label(two, "a", "WT") == wild
+    me, owner = Actor.person("A. Curator"), Project.open(one)
+    with owner.write_lock():
+        ref = sets.link_project(owner, two)
+        members = {sets.OWNER: tuple(f"one-{i}" for i in range(6)), ref: ("two-0", "two-1")}
+        groups = {"WT": ((ref, wild), (sets.OWNER, mutant)), "other": ((sets.OWNER, wild),)}
+        made = sets.AnalysisSetDefinition("set", AnalysisMode.APPARENT, members, groups=groups)
+        sets.freeze_analysis_set(owner, sets.save_analysis_set(owner, made, me).set_id, me)
+    out = tmp_path / "out" / "fig.svg"
+    with pytest.raises(RequestRefused, match=f"no series 'WT' with the condition '{wild}'"):
+        _plot(_saved(one, series=(f"condition={wild}",)), out, analysis_set="set")
+    assert _files(out.parent) == {}
 
 
 def test_a_label_of_two_series_of_a_version_is_refused(one, tmp_path, capsys, monkeypatch) -> None:

@@ -121,8 +121,9 @@ Chosen: **A** and **(i)**.
   A frozen version of an analysis set has the id in the label of a series of a condition. So
   `tether plot --set` finds the series of such a layer by the id in its group, in a file from before
   and in one from after. When there is none, it takes the series that has the name of the layer, as
-  before. A condition group can have the same name as a condition. So when nobody renamed the layer,
-  `tether plot --set` takes a series by that name only if the series holds the condition.
+  before. A condition group can have the same name as a condition. The name that Tether gave the
+  layer, also with `(2)` after it for a second layer, is not a choice of a person. So it finds a series
+  only if the series holds the condition in the project that the figure reads.
 
 ### The renderer: one, Matplotlib
 

@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import tempfile
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -768,11 +769,13 @@ def _over_version(
     The series of every molecule becomes the whole version. A preset of a condition becomes the
     series with the id of the condition, which a file of any Tether has in the filter (#2640).
     Any other series becomes the one of the version with the name of its selection, or else with
-    its label. The readable name of a condition can also be that of a condition group, which the
-    preset takes only when the group holds the condition. A label of two series is refused,
-    because it does not say which one to draw (#2632). Only a version that was frozen by an
-    earlier Tether can have one.
+    its label. The name that Tether gave the layer of a condition can also be that of a condition
+    group, which the layer takes only when the group holds the condition in ``project``. A label
+    of two series is refused, because it does not say which one to draw (#2632). Only a version
+    that was frozen by an earlier Tether can have one.
     """
+    from tether.project.analysis_sets import OWNER
+
     parts: dict[str, list[Any]] = {}
     for part in version.series():
         parts.setdefault(part.label, []).append(part)
@@ -788,9 +791,16 @@ def _over_version(
             named = parts.get(name if condition is None else condition) or []
             if not named:
                 named = parts.get(entry.label) or []
-                # The person did not give this name, so it does not choose a group by itself.
-                if condition is not None and entry.label == name:
-                    named = [p for p in named if any(m.condition_id == value for m in p.molecules)]
+                # The name of the condition, or that with the " (2)" of the window for a name in
+                # use, is not a choice of a person, so it gives no group of other molecules.
+                given = re.fullmatch(re.escape(name) + r"( \(\d+\))?", entry.label)
+                if condition is not None and given:
+                    wanted = (OWNER, condition)  # a figure reads the owner of the set only
+                    named = [
+                        part
+                        for part in named
+                        if any((m.project, m.condition_id) == wanted for m in part.molecules)
+                    ]
         if not named:
             held = "" if condition is None else f" with the condition {condition!r}"
             raise RequestRefused(
