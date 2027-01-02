@@ -189,18 +189,29 @@ class GenerationReconcilePage:
     # --- contents ------------------------------------------------------------ #
 
     def set_reconciliations(self, reconciliations: Sequence[GenerationReconciliation]) -> None:
-        """Show ``reconciliations``: one movie item, with its three groups, per movie."""
+        """Show ``reconciliations``: one movie item, with its three groups, per movie.
+
+        The list keeps its place: the scroll position, the current and selected molecules,
+        and the movies and groups that the user closed.
+        """
         from pyqtgraph.Qt import QtCore, QtWidgets
 
         role = QtCore.Qt.ItemDataRole.UserRole
+        bars = (self._tree.horizontalScrollBar(), self._tree.verticalScrollBar())
+        scroll = [bar.value() for bar in bars]
+        selected = {self._data(i)[1] for i in self._tree.selectedItems() if self._data(i)}
+        current = self._data(self._tree.currentItem())[1:2] if self._tree.currentItem() else ()
+        closed = self._closed()
         self._reconciliations = tuple(reconciliations)
         self._tree.clear()
         n_carried = n_waiting = n_new = n_lost = 0
         for rec in self._reconciliations:
-            movie = QtWidgets.QTreeWidgetItem(
-                [f"{rec.movie_id}: generation {rec.generation} against {rec.previous}"]
-            )
+            line = f"{rec.movie_id}: generation {rec.generation} against {rec.previous}"
+            movie = QtWidgets.QTreeWidgetItem([line])
+            movie.setToolTip(0, line)
             self._tree.addTopLevelItem(movie)
+            # Across the columns: in the first column, this line would push Mark out of view.
+            movie.setFirstColumnSpanned(True)
             carried = f"Carried ({len(rec.carried)}, {len(rec.waiting)} waiting)"
             groups = (
                 ("carried", carried, rec.carried),
@@ -212,6 +223,7 @@ class GenerationReconcilePage:
                 group_item.setData(0, role, ("group", group))
                 group_item.setFlags(group_item.flags() & ~QtCore.Qt.ItemFlag.ItemIsSelectable)
                 movie.addChild(group_item)
+                group_item.setFirstColumnSpanned(True)
                 for molecule in molecules:
                     labeller = molecule.labeler
                     if molecule.labelled_utc:
@@ -228,9 +240,9 @@ class GenerationReconcilePage:
                     item.setToolTip(0, molecule.molecule_key)
                     item.setData(0, role, (group, molecule.molecule_key, molecule.waiting))
                     group_item.addChild(item)
-            movie.setExpanded(True)
-            for i in range(movie.childCount()):
-                movie.child(i).setExpanded(True)
+            movie.setExpanded((rec.movie_id, None) not in closed)
+            for i, (group, _title, _molecules) in enumerate(groups):
+                movie.child(i).setExpanded((rec.movie_id, group) not in closed)
             n_carried += len(rec.carried)
             n_waiting += len(rec.waiting)
             n_new += len(rec.new)
@@ -247,7 +259,31 @@ class GenerationReconcilePage:
         else:
             self._summary.setText("No movie of this project was extracted again.")
         self._apply_filter()
+        blocker = QtCore.QSignalBlocker(self._tree)  # one update of the buttons, at the end
+        for item in self._items():
+            key = self._data(item)[1]
+            if (key,) == current:
+                no_update = QtCore.QItemSelectionModel.SelectionFlag.NoUpdate
+                self._tree.setCurrentItem(item, 0, no_update)
+            if key in selected:
+                item.setSelected(True)
+        blocker.unblock()
+        self._tree.doItemsLayout()  # the scroll bars get their range now, not at the next paint
+        for bar, value in zip(bars, scroll, strict=True):
+            bar.setValue(value)
         self._update_buttons()
+
+    def _closed(self) -> set[tuple[str, str | None]]:
+        """Return the movies (``None``) and the groups of a movie that the user closed."""
+        out: set[tuple[str, str | None]] = set()
+        for m, rec in enumerate(self._reconciliations):
+            movie = self._tree.topLevelItem(m)
+            if not movie.isExpanded():
+                out.add((rec.movie_id, None))
+            for g in range(movie.childCount()):
+                if not movie.child(g).isExpanded():
+                    out.add((rec.movie_id, self._data(movie.child(g))[1]))
+        return out
 
     def _items(self) -> list[QtWidgets.QTreeWidgetItem]:
         """Every molecule item, in tree order."""
@@ -344,9 +380,40 @@ class GenerationReconcilePage:
         self._dialog.raise_()
 
     def confirm_selected(self) -> ConfirmResult | None:
-        """Confirm the selected carried molecules that wait; the others are left."""
+        """Confirm the selected carried molecules that wait; the others are left.
+
+        The next molecule that waits is then the current one. When none waits, it is the last
+        confirmed one. It is not selected, so the second click of a double click confirms
+        nothing: the user selects each molecule that the button confirms.
+        """
         keys = [self._data(i)[1] for i in self.selected_items() if self._data(i)[2]]
-        return self._confirm_keys(keys)
+        result = self._confirm_keys(keys)
+        if result is not None:
+            self._go_to_next_waiting(set(keys))
+        return result
+
+    def _go_to_next_waiting(self, confirmed: set[str]) -> None:
+        """Make the waiting molecule after ``confirmed`` current, from the top after the end.
+
+        The list scrolls only when that row is out of view. It gets the keyboard focus, so it
+        marks its current row, and Space selects that row.
+        """
+        from pyqtgraph.Qt import QtCore
+
+        items = self._items()
+        rows = [n for n, item in enumerate(items) if self._data(item)[1] in confirmed]
+        if not rows:
+            return
+        last = rows[-1]
+        following = (
+            item
+            for item in items[last + 1 :] + items[:last]
+            if self._data(item)[2] and self._data(item)[1] not in confirmed
+        )
+        self._tree.clearSelection()
+        no_update = QtCore.QItemSelectionModel.SelectionFlag.NoUpdate
+        self._tree.setCurrentItem(next(following, items[last]), 0, no_update)
+        self._tree.setFocus()
 
     def ask_confirm_all(self) -> ConfirmResult | None:
         """Say that the carried labels are proposed matches, and confirm all after a yes."""
