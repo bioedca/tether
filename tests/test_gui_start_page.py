@@ -330,3 +330,21 @@ def test_a_focused_entry_activates_on_enter_or_space(shell, qtbot, monkeypatch, 
         qtbot.keyClick(button, getattr(QtCore.Qt.Key, key))
     assert pressed == ["new", "import", "open", "recent.tether", "tutorial"]
     assert dispatched == []
+
+
+def test_the_height_of_the_page_leaves_no_layout_item_to_the_garbage_collector(qtbot) -> None:
+    """PySide6 would delete such an item while the layout still uses it (#2749)."""
+    import gc
+
+    from pyqtgraph.Qt import QtWidgets
+
+    page, _calls = _page(qtbot)
+    outer = page.widget.layout()
+    height = page.whole_height()
+    # A layout refers to the Python object of each item that was read from it.
+    assert not [o for o in gc.get_referents(outer) if isinstance(o, QtWidgets.QSpacerItem)]
+    # The entries start where the page says: under the top margin and the space of the art.
+    (scroll,) = page.widget.findChildren(QtWidgets.QScrollArea)
+    outer.activate()
+    below = outer.spacing() + outer.contentsMargins().bottom()
+    assert height == scroll.y() + scroll.widget().sizeHint().height() + below

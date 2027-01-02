@@ -1130,9 +1130,11 @@ def _figure_scroll() -> type:
 
         def follow(self) -> None:
             """Take the smallest width of the column without ``free``."""
-            column = self.widget().layout()
-            items = [column.itemAt(i) for i in range(column.count())]
-            least = max(i.minimumSize().width() for i in items if i.widget() is not self._free)
+            direct = QtCore.Qt.FindChildOption.FindDirectChildrenOnly
+            shown = self.widget().findChildren(QtWidgets.QWidget, options=direct)
+            # New items: the collector can free one that is read from the layout (#2749).
+            items = [QtWidgets.QWidgetItem(one) for one in shown if one is not self._free]
+            least = max(item.minimumSize().width() for item in items)
             if least != self.minimumWidth():
                 self.setMinimumWidth(least)
             self._fit(self.viewport().width())
@@ -4202,7 +4204,7 @@ class PlotDrill:
             self._words.append(to)
             fields.addWidget(to, axis, 2)
         row.addLayout(fields)
-        self._field_row = row
+        self._field_row, self._field_grid = row, fields
         self.show_button = self._button(
             "analysis-show-molecules", SHOW_MOLECULES_TEXT, self.list_molecules
         )
@@ -4295,11 +4297,12 @@ class PlotDrill:
         across = QtWidgets.QBoxLayout.Direction.LeftToRight
         down = QtWidgets.QBoxLayout.Direction.TopToBottom
         beside = {}
-        for row, button in (
-            (self._field_row, self.show_button),
-            (self._list_row, self.others_button),
+        # A new item: the collector can free one that is read from the layout (#2749).
+        for row, first, button in (
+            (self._field_row, self._field_grid, self.show_button),
+            (self._list_row, QtWidgets.QWidgetItem(self.table), self.others_button),
         ):
-            needed = row.itemAt(0).minimumSize().width() + row.spacing() + button.sizeHint().width()
+            needed = first.minimumSize().width() + row.spacing() + button.sizeHint().width()
             beside[row] = width >= needed
             row.setDirection(across if beside[row] else down)
         self._field_buttons.setDirection(down if beside[self._field_row] else across)
