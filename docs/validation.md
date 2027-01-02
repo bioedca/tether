@@ -655,9 +655,10 @@ compares the sum of the scores of its per-trace fits. The test does **not** comp
 variances of `vbgmm_vbhmm`, which tMAVEN divides by the count of all frames: that row waits for the
 decision on [#2186](https://github.com/bioedca/tether/issues/2186).
 
-**The result.** On the pinned build (Linux, 2027-01-02) every difference was 0, except a relative
-1.4e-16 in the sum of the per-trace scores of `vbgmm_vbhmm`. The job writes each difference to its
-log as a `[parity]` line.
+**The result.** In the job of 2027-01-02, the fits of Tether and of standalone tMAVEN were equal in
+every compared value. The values of that job differ from the committed values, which came from
+another computer, by 2.4e-15 at most (the score of one `vbfret` trace, relative). The job writes
+each difference to its log as a `[parity]` line.
 
 **What it shows.** Tether passes the data, the settings and the result through unchanged. It does
 not show that the model is right, or that two seeds agree: each of the three families has a random
