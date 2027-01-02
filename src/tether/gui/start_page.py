@@ -50,6 +50,7 @@ ART_WIDTH: Final = 480
 NO_RECENT: Final = "No recent projects yet. A project you open is listed here."
 _ART_TOP: Final = 24
 _ART_GAP: Final = 16
+_ART_SPACE: Final = _ART_TOP + ART_WIDTH // 2 + _ART_GAP
 
 
 def _surface(
@@ -113,7 +114,7 @@ class StartPage:
         self._widget.setAccessibleDescription(f"Tether. {TAGLINE}.")
         outer = QtWidgets.QVBoxLayout(self._widget)
         # The art is painted into this space (see _paint_art), not held by a widget.
-        outer.addSpacing(_ART_TOP + ART_WIDTH // 2 + _ART_GAP)
+        outer.addSpacing(_ART_SPACE)
         # The entries scroll under the art, so a long recent list never makes the window's
         # least height grow; the scroll area is see-through, so the page looks the same.
         scroll = QtWidgets.QScrollArea()
@@ -321,7 +322,7 @@ class StartPage:
         outer = self._widget.layout()
         margins = outer.contentsMargins()
         around = margins.top() + margins.bottom() + outer.spacing()
-        return outer.itemAt(0).sizeHint().height() + around + self._body.sizeHint().height()
+        return _ART_SPACE + around + self._body.sizeHint().height()
 
     @property
     def tagline(self) -> QtWidgets.QLabel:
