@@ -273,6 +273,18 @@ def test_relink_gives_a_moved_project_its_new_path(two, tmp_path, capsys) -> Non
     assert "stores the set" in _refused(capsys, *own)
 
 
+def test_relink_finds_a_project_that_only_a_frozen_version_has(two, capsys) -> None:
+    path, other, ref = two
+    assert main(["set", "freeze", str(path), "WT"]) == 0
+    assert main(["set", "remove", str(path), "WT", "--from", str(other), "--all"]) == 0
+    assert ref not in _set(path).definition.references
+    moved = other.rename(other.with_name("moved.tether"))
+    (version,) = sets.read_analysis_set_versions(path, _set(path).set_id)
+    assert "not at its stored path" in "".join(version.changes())
+    assert main(["set", "relink", str(path), "WT", "--from", str(other), str(moved)]) == 0
+    assert version.changes() == ()
+
+
 def test_show_counts_each_movie_and_each_condition_of_each_project(two, capsys) -> None:
     path, other, ref = two
     _edit(path, "molecules", condition_id=["c1", "c1", "c2", "c2"])
@@ -326,6 +338,29 @@ def test_status_counts_the_sets_and_their_versions(two, capsys) -> None:
     assert stage.state == "stale"
     assert "freeze the analysis set again" in stage.action
     assert readiness.next_step.stage != "analysis_sets"  # a project can be complete with no set
+
+
+def test_status_sees_a_change_in_a_linked_project(two) -> None:
+    path, other, _ = two
+
+    def reasons() -> list[str]:
+        readiness = read_project_readiness(path)
+        found = [s.reason for s in readiness.stale if s.stage == "analysis_sets"]
+        state = readiness.stage("analysis_sets").state
+        assert state == ("stale" if found else "ready")
+        return found
+
+    assert main(["set", "freeze", str(path), "WT"]) == 0
+    assert reasons() == []
+    moved = other.rename(other.with_name("moved.tether"))
+    (reason,) = reasons()
+    assert "two.tether is not at its stored path" in reason
+    assert main(["set", "relink", str(path), "WT", "--from", str(other), str(moved)]) == 0
+    assert reasons() == []
+    reject(moved, _set(path).definition.members[sets.read_project_links(path).popitem()[0]][0])
+    assert reasons() == ["moved.tether: 1 molecule(s) left the set"]
+    assert main(["set", "freeze", str(path), "WT"]) == 0  # an earlier version does not count
+    assert reasons() == []
 
 
 # --- the replicate table ------------------------------------------------------------------------

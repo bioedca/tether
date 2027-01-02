@@ -352,8 +352,13 @@ def _one_of(texts: Sequence[str], names: Mapping[str, str], what: str, where: st
     return out
 
 
-def _reference(owner: Path, path: Path, before: AnalysisSetDefinition) -> str:
-    """Return the reference of the set for the project that is, or was, at ``path``, or refuse."""
+def _reference(
+    owner: Path, path: Path, before: AnalysisSetDefinition, frozen: Iterable[str] = ()
+) -> str:
+    """Return the reference of the set for the project that is, or was, at ``path``, or refuse.
+
+    ``frozen`` gives the references of the frozen versions, where a project can also be found.
+    """
     from tether.project.analysis_sets import (
         OWNER,
         _reference_at,
@@ -362,7 +367,9 @@ def _reference(owner: Path, path: Path, before: AnalysisSetDefinition) -> str:
     )
 
     links = read_project_links(owner)
-    paths = {ref: owner if ref == OWNER else links[ref].path for ref in before.references}
+    paths = {
+        ref: owner if ref == OWNER else links[ref].path for ref in before.references.union(frozen)
+    }
     found = [ref for ref, stored in paths.items() if _same_file(stored, path)]
     if len(found) > 1 and path.is_file():  # another project is now where one that moved was
         found = [ref for ref in found if ref == _reference_at(owner, path)] or found
@@ -618,7 +625,9 @@ def _change(
         version = core.freeze_analysis_set(project, before.set_id, actor)
         return SetFreezeResult(path, version, created=version.version > earlier)
     if isinstance(request, SetRelinkRequest):
-        ref = _reference(path, Path(request.source), before.definition)
+        versions = core.read_analysis_set_versions(path, before.set_id)
+        frozen = {ref for version in versions for ref in version.projects}
+        ref = _reference(path, Path(request.source), before.definition, frozen)
         if ref == core.OWNER:
             raise RequestRefused(f"{path.name} stores the set, so the set has no link to it")
         link = core.relink_project(project, ref, request.moved)

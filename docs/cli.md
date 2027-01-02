@@ -3215,7 +3215,10 @@ number of stale ones, for example `3 scan candidates, 1 stale`. Tether finds a s
 the same rule that refuses it as the active fit. For this it reads the traces of the molecules of
 the candidates, also those in a linked project.
 
-The analysis sets stage is `in progress` while a set has no frozen version.
+The analysis sets stage is `in progress` while a set has no frozen version. It is `stale` when the
+data of a latest version changed, also in a linked project. A linked project that Tether cannot read
+counts as changed, because no analysis can then use the version. The list of stale records gives the
+version and the reason.
 
 The results stage counts the [results](#tether-results) of the project. It is `stale` when every
 result is stale. With at least one that is not stale, the stage stays `ready`, and its detail gives
@@ -3802,7 +3805,7 @@ tether set relink [-h] --from PROJECT [--by NAME] [--json]
 | `project` | *(required)* | The `.tether` project that stores the set. |
 | `analysis_set` | *(required)* | The name or the id of the set. |
 | `moved` | *(required)* | The other project, where it is now. |
-| `--from PROJECT` | *(required)* | The earlier path of that project, as `tether set show` prints it. |
+| `--from PROJECT` | *(required)* | The earlier path of that project, as `tether set show` prints it. It can also be a project that only a frozen version still has. |
 | `--by NAME` | your login name | The name of the person who made the change. |
 | `--json` | off | Print one JSON document in place of the text. |
 

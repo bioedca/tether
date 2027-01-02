@@ -537,8 +537,12 @@ def _analysis_sets_stage(n_sets: int, n_versions: int, stale: bool) -> tuple[Sta
     detail = _plural(n_sets, "set")
     if not n_versions:
         return StageState.IN_PROGRESS, f"{detail}, no frozen version", "freeze the analysis set"
-    action = "freeze the analysis set again: its data changed" if stale else ""
-    return StageState.READY, f"{detail}, {_plural(n_versions, 'frozen version')}", action
+    action = "freeze the analysis set again, or link a project that moved (listed under stale)"
+    return (
+        StageState.READY,
+        f"{detail}, {_plural(n_versions, 'frozen version')}",
+        action if stale else "",
+    )
 
 
 def _results_stage(
@@ -789,7 +793,10 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     )
     from tether.project import dependency_graph as graph  # noqa: PLC0415
     from tether.project import deposits as deposit_records  # noqa: PLC0415
-    from tether.project.analysis_sets import count_analysis_sets  # noqa: PLC0415
+    from tether.project.analysis_sets import (  # noqa: PLC0415
+        count_analysis_sets,
+        latest_version_changes,
+    )
     from tether.project.generation_reconcile import reconciliation_counts  # noqa: PLC0415
     from tether.project.snapshots import result_instances  # noqa: PLC0415
     from tether.project.summary import read_project_summary  # noqa: PLC0415
@@ -816,6 +823,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         every_mark = jobs.read_stale_marks(store)
         marks = _outstanding(every_mark, recorded)
         set_counts = count_analysis_sets(store)
+        outdated = latest_version_changes(store)
         results = result_instances(store)
         changed = _compared(store, recorded)
         reconciliation = reconciliation_counts(store)
@@ -851,6 +859,14 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
                 "changed since the generation was made)",
             )
         )
+    # An edit marks the records of its own project only, and a set can have other projects.
+    stale.extend(
+        StaleItem(
+            "analysis_sets", f"{_node_name(graph, _SET_VERSION)} {instance}", "; ".join(changes)
+        )
+        for instance, changes in outdated.items()
+        if (_SET_VERSION, instance) not in marked
+    )
     for model in summary.idealizations:
         if model.stale:
             stale.append(
