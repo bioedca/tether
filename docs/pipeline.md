@@ -129,8 +129,13 @@ the frame range and the projection with the map.
 It also stores a quality record with four values. These are the RMS residual, the number of
 pairs, the residual of each pair and the field fraction that the pairs cover. Tether refuses a
 source with fewer than six bead spots in either half
-([`min_bead_spots`](reference/parameters.md#registration-and-colocalization)). This is a
-Python entry point only for now. `tether extract` has no option to use such a map yet.
+([`min_bead_spots`](reference/parameters.md#registration-and-colocalization)).
+
+You can make and use such a map in the window or on the command line. In the **Prepare**
+section, [**Calibration → Make channel map…**](how-to/extract-traces.md#make-a-channel-map-in-the-application)
+makes it. The extraction page then takes it as its **Channel map file (.npz)**. On the command
+line, [`tether map create`](cli.md#tether-map-create) makes the map, and
+[`tether extract --map`](cli.md#reuse-a-map-file) uses it.
 
 The map file is an asset of its own ([`tether.imaging.map_asset`](api/imaging.md#tether.imaging.map_asset),
 [ADR-0146](adr/0146-the-map-file-is-a-separate-asset-and-reuse-checks-optics-not-the-date.md)).
