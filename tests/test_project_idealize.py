@@ -27,6 +27,7 @@ import h5py  # noqa: E402
 import numpy as np  # noqa: E402
 
 from _synth import step_traces as _step_trace  # noqa: E402
+from test_deposits import ApprovalBeside  # noqa: E402
 from tether.analysis import (  # noqa: E402
     population_state_number,
     population_transition_density,
@@ -1518,3 +1519,32 @@ def test_a_model_with_no_finite_mean_is_not_persisted(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="no finite state mean"):
         idealize_molecules(proj, nstates=2, _runner=runner)
+
+
+def test_an_approval_that_another_thread_records_while_a_fit_is_stored_stays(
+    tmp_path, monkeypatch
+) -> None:
+    """The store of a fit holds the transition lock from its copy to its replace (#2482)."""
+    from tether.project import idealize
+
+    proj, keys = _build_store(tmp_path / "e.tether", _step_trace(2, 12), _step_trace(2, 12))
+    copy = idealize.copy2
+    beside = ApprovalBeside(proj, monkeypatch)
+
+    def copy_then_approve(source, stage) -> None:
+        copy(source, stage)
+        beside.record()
+
+    monkeypatch.setattr(idealize, "copy2", copy_then_approve)
+    proj.acquire_lock()
+    try:
+        idealize_molecules(
+            proj,
+            nstates=2,
+            write_guard=proj._assert_held_lock,
+            _runner=_make_runner({2: -1.0}, []),
+        )
+        beside.assert_kept()
+    finally:
+        proj.release_lock()
+    assert read_idealization(proj, "vbconhmm").molecule_keys == keys
