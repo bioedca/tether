@@ -4516,6 +4516,7 @@ class TetherShell:
         for session in opened.values():
             if session.problem is not None:
                 self._status(f"Ranker: {session.problem}", Level.WARNING)
+            self._watch_model_lock(session)
         self._read_prior_keys(path)
 
     def _follow_corrected_conditions(self) -> None:
@@ -4591,6 +4592,13 @@ class TetherShell:
             if session not in self._unreleased_models:
                 self._unreleased_models.append(session)
             self._lock_release_timer.start()
+
+    def _watch_model_lock(self, session: Any) -> None:
+        """Start the retry timer for a lock that ``session``, which is in use, left (#2737)."""
+        if session.take_pending:  # the timer releases that lock first, then takes it again
+            self._lock_release_timer.start()
+        elif session.release_pending:
+            self._close_model_session(session)
 
     def _retry_model_releases(self) -> bool:
         """Release the model locks whose release failed; return whether no work is left.
@@ -5081,6 +5089,7 @@ class TetherShell:
             return False
         read = read_retrain(session, self._curation_project, video_id=movie)
         if read.reason is not None:
+            self._watch_model_lock(session)
             if read.needs_values and self._project_path is not None:
                 # An edit since the open, as of an analysis window, can take the values away.
                 self._show_feature_gap(self._project_path, True)
@@ -5484,6 +5493,7 @@ class TetherShell:
                     **({} if self._curator_name is None else {"by": self._curator_name}),
                 )
         except RequestRefused as exc:
+            self._watch_model_lock(session)
             details = ()
             if isinstance(exc, SeedValuesRefused):
                 self._show_feature_gap(project.path, True)

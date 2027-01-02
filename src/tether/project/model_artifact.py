@@ -69,6 +69,7 @@ if TYPE_CHECKING:
 __all__ = [
     "MODEL_REFERENCE_VERSION",
     "ModelArtifactConflictError",
+    "ModelReadError",
     "ModelReference",
     "ModelWriter",
     "StaleModelError",
@@ -115,6 +116,18 @@ class ModelArtifactConflictError(lock.LockError):
             f"{now}); the save was refused so that the other version is not lost. Load it "
             "again, retrain, and save"
         )
+
+
+class ModelReadError(OSError):
+    """The first read of the model file under its new lock failed (#2737).
+
+    [`model_writer`][] then releases the lock, and that can fail too. ``held`` is the lock's
+    record: the caller can release it later ([`tether.project.lock.release`][]).
+    """
+
+    def __init__(self, held: LockInfo, cause: OSError) -> None:
+        self.held = held
+        super().__init__(str(cause))
 
 
 class StaleModelError(lock.LockError):
@@ -705,6 +718,9 @@ def model_writer(
     ------
     LockedError
         Another session holds the file's lock and ``steal`` is false.
+    ModelReadError
+        The file cannot be read under the new lock. Its ``held`` names that lock, which stays
+        when its release fails too.
     """
     path = Path(artifact_path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -718,6 +734,13 @@ def model_writer(
     writer = ModelWriter(path, held, ousted, None)
     try:
         writer.base_sha256 = artifact_sha256(path)
+    except BaseException as exc:
+        with suppress(OSError):
+            lock.release(path, held)
+        if isinstance(exc, OSError):
+            raise ModelReadError(held, exc) from exc
+        raise
+    try:
         yield writer
     finally:
         lock.release(path, writer.held)
