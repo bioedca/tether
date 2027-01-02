@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Internal links in the docs corpus resolve, including the ones mkdocs cannot see.
+"""Internal links in the docs corpus resolve, including the ones the docs build cannot see.
 
-``mkdocs build --strict`` only validates links it can *resolve*. A reference-style use
+The docs build, ``python scripts/docs_prebuild.py --build``, runs
+``zensical build --strict``, which only validates links it can *resolve*. A reference-style use
 ``[text][key]`` whose ``key`` has no ``[key]: …`` definition is not a link at all to
 Python-Markdown — it renders as the literal source text — so there is no target for the
 build to complain about. That is how the parity gallery reached the published site
@@ -14,14 +15,14 @@ forms the parse models (below):
 
 * every ``[text][key]`` (and collapsed ``[text][]``) has a definition in the same file;
 * every Markdown link, image and reference definition with a relative target names a
-  file that exists inside the published ``docs/`` tree — not a directory, which mkdocs
-  leaves unrewritten and ``--strict`` rejects, and not the excluded ``PRD.md``;
+  file that exists inside the published ``docs/`` tree — not a directory, which
+  ``zensical build --strict`` does not check, and not the excluded ``PRD.md``;
 * every ``#fragment`` on such a link names a heading slug or an HTML anchor in the target
   page — an ``id`` on any element, or a ``name`` on an ``<a>``, the two a browser scrolls
   to — such as the inline ``<a id="…">`` bibliography form #207 standardised on;
 * a raw HTML ``<a href>``, quoted or not, is either a URL with a scheme or a same-page
-  ``#fragment`` that resolves; any other target is refused, because mkdocs does not
-  rewrite raw HTML.
+  ``#fragment`` that resolves; any other target is refused, so that a link to a page or a
+  file is a Markdown link, which the rules above check.
 
 External URLs are out of scope here (the advisory ``external-links`` job checks them). The
 walk is ``docs/**/*.md`` minus ``docs/PRD.md``, which ``mkdocs.yml`` excludes from the site.
@@ -211,7 +212,9 @@ _EXTENSIONS: tuple[tuple[str, dict[str, object]], ...] = (
     ("attr_list", {}),
     ("md_in_html", {}),
 )
-#: What MkDocs 1.6.1 loads before that list (``builtins`` of its ``markdown_extensions`` option).
+#: What MkDocs 1.6.1 loaded before that list (``builtins`` of its ``markdown_extensions`` option)
+#: when it built the site. Zensical 0.1.8 loads ``toc`` and ``tables`` and no ``fenced_code``
+#: (``_convert_markdown_extensions`` of ``zensical/config.py``). The render is the same:
 #: superfences takes over the preprocessor that ``fenced_code`` registers, under the same name.
 _MKDOCS_BUILTINS = ("toc", "tables", "fenced_code")
 
@@ -366,7 +369,7 @@ _TAG_OPEN_RE = re.compile(r"<([A-Za-z][^\t\n\r\f />\x00]*)")
 # up and the pair to open a block; the checker only ever refuses inside such a block.
 _TABLE_SEPARATOR_RE = re.compile(r"[ |:-]*\|[ |:-]*")
 _A_TAG_RE = re.compile(r"<a[\s/>]", re.IGNORECASE)
-# The sources MkDocs turns into a directory's index.html (named in the error as the fix).
+# The sources Zensical turns into a directory's index.html (named in the error as the fix).
 _INDEX_PAGES = ("index.md", "README.md")
 _SCHEME_RE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)")
 
@@ -1850,7 +1853,7 @@ def _api_anchors(path: Path) -> set[str]:
     its ``id``. This reads the module's ``__all__`` with ``ast``, as the generator does, and
     gives the module path and ``<module>.<name>`` for each listed name that the module itself
     defines. Members of a class and re-exported names are not modelled, so a link to one of
-    them fails here; ``mkdocs build --strict`` checks the rendered anchors in full.
+    them fails here; ``zensical build --strict`` checks the rendered anchors in full.
     """
     anchors: set[str] = set()
     text = _FENCE_RE.sub("", _COMMENT_RE.sub("", path.read_text(encoding="utf-8")))
@@ -1882,7 +1885,7 @@ def _target_problem(source: Path, target: str) -> str | None:
     if not target or _SCHEME_RE.match(target):
         return None
     if target.startswith("/"):
-        return "absolute path (mkdocs resolves links relative to the page)"
+        return "absolute path (write the link relative to the page)"
     path_part, _, fragment = target.partition("#")
     path_part = path_part.split("?", 1)[0]
     if path_part:
@@ -1898,11 +1901,11 @@ def _target_problem(source: Path, target: str) -> str | None:
         if not resolved.exists():
             return "no such file"
         if resolved.is_dir():
-            # MkDocs only rewrites links to source files: `dir/` is left as is and
-            # `--strict` aborts on it ("unrecognized relative link"), index page or not.
+            # Zensical gives no warning for `dir/`, index page or not: it ignores
+            # `validation.unrecognized_links` (ADR-0161). So this check is the only one.
             index = [n for n in _INDEX_PAGES if (resolved / n).is_file()]
             hint = f"link {path_part.rstrip('/')}/{index[0]}" if index else "no index page"
-            return f"directory link, which mkdocs leaves unresolved ({hint})"
+            return f"directory link, which the docs build does not check ({hint})"
     else:
         resolved = source
     is_page = resolved.suffix == ".md" and resolved.is_file()
@@ -1912,18 +1915,19 @@ def _target_problem(source: Path, target: str) -> str | None:
 
 
 def _raw_html_problem(source: Path, href: str) -> str | None:
-    """Why a raw ``<a href>`` breaks on the site, or None if it does not.
+    """Why a raw ``<a href>`` is refused, or None if it is not.
 
-    MkDocs rewrites Markdown links but passes raw HTML through untouched, so a relative
-    path there is resolved by the browser against the *rendered* page URL, not against
-    the source file. Only a same-page ``#fragment`` (checked) or a URL with a scheme
-    (left to the advisory external check) is safe; any other target is refused.
+    A same-page ``#fragment`` is checked, and a URL with a scheme is left to the advisory
+    external check. Any other target is refused. MkDocs passed raw HTML through untouched, so
+    a relative path there broke on the site. Zensical 0.1.8 rewrites it as it does a Markdown
+    link, and the rule stays: a link to a page or a file is a Markdown link, which
+    :func:`_target_problem` checks.
     """
     if not href or _SCHEME_RE.match(href):
         return None
     if href.startswith("#"):
         return _target_problem(source, href)
-    return "raw HTML href is not rewritten by mkdocs; write it as a Markdown link"
+    return "raw HTML href to a page or a file; write it as a Markdown link"
 
 
 def _undefined_references(path: Path) -> list[str]:
@@ -1971,7 +1975,7 @@ def test_every_page_stays_inside_the_modelled_forms() -> None:
 
 
 def test_no_undefined_reference_style_links() -> None:
-    """No ``[text][key]`` without a ``[key]: …`` definition — mkdocs cannot see these."""
+    """No ``[text][key]`` without a ``[key]: …`` definition — the docs build cannot see these."""
     problems = [p for page in _pages() for p in _undefined_references(page)]
     assert not problems, "\n".join(problems)
 
@@ -2088,7 +2092,7 @@ def test_deleting_an_inline_anchor_breaks_its_links(
 
 
 def test_a_directory_link_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """MkDocs leaves ``dir/`` unrewritten and ``--strict`` aborts on it, index page or not."""
+    """A link to ``dir/`` is refused, index page or not: the docs build does not check it."""
     pages = {
         "a.md": "# A\n\n[ok](withreadme/README.md#r) [bad](withreadme/) [bad](bare/)\n",
         "withreadme/README.md": "# R\n",
@@ -2122,7 +2126,7 @@ def test_a_fenced_or_commented_api_block_serves_no_anchor(
 
 
 def test_raw_html_links_are_checked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """MkDocs never rewrites a raw ``<a href>``: a fragment is checked, a path is refused."""
+    """Of a raw ``<a href>``, a fragment is checked and a path is refused."""
     body = (
         '# A\n\n<a id="x"></a>\n'
         '<a href="#x">ok</a> <a href="https://example.org/">ok</a>\n'
@@ -2865,9 +2869,10 @@ def test_raw_html_ids_do_not_seed_heading_deduplication_but_attribute_lists_do(
 
 
 def _renderer():
-    """A Python-Markdown that renders as the docs build does: MkDocs' builtins, then the list.
+    """A Python-Markdown that renders as the docs build does: the defaults, then the list.
 
-    ``mkdocs`` reduces ``builtins + markdown_extensions`` to its first occurrences, in order.
+    Zensical reduces its defaults and ``markdown_extensions`` to the first occurrence of each, in
+    order, as MkDocs did. :data:`_MKDOCS_BUILTINS` says why ``fenced_code`` changes nothing here.
     It needs Python-Markdown and pymdown-extensions, which the base lock does not carry, so a
     test that calls it skips on the 3-OS matrix and runs in the required ``docs-build`` job.
     """

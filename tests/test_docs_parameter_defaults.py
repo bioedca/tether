@@ -1253,7 +1253,11 @@ def test_page_exists_and_has_tables() -> None:
 
 
 def test_page_is_listed_in_the_site_nav() -> None:
-    """`mkdocs build --strict` fails on a page that is in docs/ but not in nav."""
+    """The page is in the nav, which the strict docs build does not check.
+
+    `python scripts/docs_prebuild.py --build` runs `zensical build --strict`, and Zensical 0.1.8
+    ignores `validation.omitted_files`: a page in docs/ that is not in the nav gives no warning.
+    """
     mkdocs = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
     assert "reference/parameters.md" in mkdocs
 

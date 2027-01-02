@@ -41,7 +41,8 @@ MAX_DEFINITION_SENTENCES = 2
 MAX_DEFINITION_WORDS = 25
 
 #: The heading ids that ``docs/glossary.md`` served before #595 (``main`` at 712e4e0, read from
-#: ``mkdocs build``). A rewrite of an entry keeps its heading, so each of these still resolves.
+#: the site that MkDocs built then). A rewrite of an entry keeps its heading, so each of these
+#: still resolves.
 ANCHORS_BEFORE_595 = (
     "proximity-ratio",
     "apparent-e",

@@ -249,7 +249,11 @@ def _assert_load_bearing_semantic_cells(page_text: str | None = None) -> None:
 
 
 def test_page_exists_and_is_in_the_nav() -> None:
-    """A page absent from the nav fails ``mkdocs build --strict`` on ``omitted_files``."""
+    """The page is in the nav, which the strict docs build does not check.
+
+    ``python scripts/docs_prebuild.py --build`` runs ``zensical build --strict``, and Zensical
+    0.1.8 ignores ``validation.omitted_files``: a page that is not in the nav gives no warning.
+    """
     assert PAGE.is_file(), f"{PAGE} is missing"
     nav = (_REPO / "mkdocs.yml").read_text(encoding="utf-8")
     assert "reference/exports.md" in nav

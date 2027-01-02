@@ -408,7 +408,7 @@ def favicon_svg() -> str:
     return svg(inner, title="Tether")
 
 
-BRAND_CSS = """/* Tether brand palette for Material for MkDocs. Set `primary: custom` and
+BRAND_CSS = """/* Tether brand palette for the site that Zensical builds. Set `primary: custom` and
    `accent: custom` in mkdocs.yml, then load this file with `extra_css`.
    The file loads no font and no remote asset. */
 :root {
