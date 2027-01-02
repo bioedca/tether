@@ -21,11 +21,11 @@ mike @ git+https://github.com/squidfunk/mike.git@2d4ad799442f4592db8ad53b179bfb3
 # 3.11.4 and their parity tests assert this version (#1013). Bump with the model. Held at 3.11.4
 # while 3.11.5 is out: it rewrote the code-span search that the model copies, so the guards must
 # be ported first (#2708).
-markdown==3.11.4
+markdown==3.11.5
 # The package of the pymdownx extensions that mkdocs.yml names (superfences and tabbed).
 # zensical installs it already and asks for it with no version bound, so the pin adds no package.
 # Pinned because tests/test_docs_links.py models the two at this version and asserts it (#186).
-pymdown-extensions==14.0.1
+pymdown-extensions==14.1
 # The API reference generator (#179, ADR-0093, ADR-0111). Griffe reads src/ statically and
 # never imports tether, so these four need no part of the conda stack.
 mkdocstrings[python]==1.0.8
