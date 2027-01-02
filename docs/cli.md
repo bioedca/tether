@@ -3901,7 +3901,9 @@ tether scan run [-h] [--set-version N] [--each-condition] [--condition NAME]
    fits into shared states.
    `threshold_vbhmm` and `threshold_vbconhmm` divide the levels of an HMM at one threshold. The HMM
    is a VB-HMM of each trace, or the consensus VB-HMM. These two families always end with two
-   states. The state count that you give is that of the HMM before the threshold.
+   states. The state count that you give is that of the HMM before the threshold. A
+   `threshold_vbconhmm` fit with one state always fails, because its one level is on one side of
+   the threshold. Give that family counts of 2 or more, such as `--nstates 2,3,4`.
 3. The names are `nrestarts`, `maxiters`, `converge`, `clip`, `clip_min`, `clip_max` and the priors
    of a family, such as `vbconhmm.prior.beta`. The two families that end in a threshold also have
    `threshold`, which is 0.5. A family has only the settings that act on it: `nrestarts` does

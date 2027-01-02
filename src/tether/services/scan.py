@@ -438,7 +438,7 @@ def _fit(
         )
         wall = time.perf_counter() - started
     cancel.raise_if_cancelled()
-    clip = (float(settings["clip_min"]), float(settings["clip_max"]))
+    clip = (float(settings["clip_min"]), float(settings["clip_max"])) if settings["clip"] else None
     scan.write_scan_candidate(
         project,
         fit.name,
