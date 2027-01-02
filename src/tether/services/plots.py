@@ -37,8 +37,9 @@ verified frame time is drawn in seconds with it. A series whose movies have no v
 time is drawn in frames — the function's default, whose axis the renderer labels in frames —
 and the outcome warns that its times are in frames and its rates per frame. A series whose
 movies have **different** frame times, or series that differ from each other, are refused
-with the reason; nothing is averaged or defaulted. The ``dt`` each series used and where it
-came from travel into an export's provenance ([`SeriesFrameTime.record`][]).
+with the reason; nothing is averaged or defaulted. A series that reads no molecule has no frame
+time to compare, so it takes the ``dt`` of the others (#2738). The ``dt`` each series used and where
+it came from travel into an export's provenance ([`SeriesFrameTime.record`][]).
 
 **The unit of a rate** (#941). A plot that draws a rate ([`RATE_PLOTS`][]) draws it in s⁻¹
 only when each series has a verified frame time. Otherwise it is drawn per frame, and
@@ -2461,7 +2462,7 @@ def compose_plot(
     from it (#376). A series whose movies share one frame time is drawn in seconds with it;
     one with none is drawn in frames with a warning in ``warnings``; a series whose movies
     differ, or series that differ from each other, are refused with the reason in
-    ``missing``. The setting ``rate_unit`` chooses frames for a plot of [`RATE_PLOTS`][], or
+    ``missing``. A series that reads no molecule refuses nothing (#2738). The setting ``rate_unit`` chooses frames for a plot of [`RATE_PLOTS`][], or
     refuses one that cannot be drawn in s⁻¹ (#941). Without ``frame_times`` every series is
     drawn in frames, and its record says no frame times were given. A plot of
     [`PER_FRAME_PLOTS`][] follows the same rule for the frame of its probabilities, whose
