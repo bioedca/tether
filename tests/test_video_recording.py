@@ -97,6 +97,7 @@ class Window(QtWidgets.QMainWindow):
         for name, widget in (("", self.go), ("", self.ask), ("Name:", self.field)):
             rows.addRow(name, widget)
         rows.addRow(self.choice)
+        rows.addRow(QtWidgets.QCheckBox("All"))  # as wide as the page; only its text takes a click
         self.setCentralWidget(page)
         self.menuBar().setNativeMenuBar(False)
         menu = self.menuBar().addMenu("&View").addMenu("Mode")
@@ -161,6 +162,7 @@ def one(actions: str, expect: str) -> str:
     ("actions", "expect"),
     [
         ('{ do = "click", control = "Go" }', '{ control = "Go", state = "checked" }'),
+        ('{ do = "click", control = "All" }', '{ control = "All", state = "checked" }'),
         ('{ do = "menu", control = "View > Mode > Simple" }', '{ text = "simple mode" }'),
         ('{ do = "choose", control = "Order", value = "second" }', '{ text = "second" }'),
         ('{ do = "type", control = "Name:", value = "ab" }', '{ text = "ab" }'),
@@ -169,7 +171,7 @@ def one(actions: str, expect: str) -> str:
             '{ text = "continued" }, { control = "Continue now", state = "gone" }',
         ),
     ],
-    ids=["click", "menu", "choose", "type", "dialog"],
+    ids=["click", "check", "menu", "choose", "type", "dialog"],
 )
 def test_the_driver_does_an_action(window, tmp_path: Path, actions: str, expect: str) -> None:
     hands = play(window, steps_of(tmp_path, one(actions, expect)).steps)

@@ -157,7 +157,10 @@ class Driver:
                 continue
             if name in _names(widget) or widget in buddies:
                 group = labels if isinstance(widget, QtWidgets.QLabel) else found
-                group.append(Target(widget, widget.rect()))
+                place = widget.rect()
+                if isinstance(widget, (QtWidgets.QCheckBox, QtWidgets.QRadioButton)):
+                    place &= QtCore.QRect(QtCore.QPoint(), widget.sizeHint())  # the rest is empty
+                group.append(Target(widget, place))
             if not _in_view(widget) or kinds:
                 continue
             if isinstance(widget, QtWidgets.QTabBar):
