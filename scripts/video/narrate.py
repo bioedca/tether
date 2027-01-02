@@ -24,7 +24,6 @@ import base64
 import difflib
 import hashlib
 import json
-import math
 import os
 import re
 import subprocess
@@ -205,6 +204,7 @@ def make_sounds(texts: dict[str, str], voice: str, folder: Path, sounds: Path, d
         record = folder / f"{name}.json"
         if (
             not record.exists()
+            or not (folder / f"{name}.mp3").exists()
             or json.loads(record.read_text(encoding="utf-8"))["made_from"] != made_from
         ):
             todo[name] = (body, made_from)
@@ -283,12 +283,7 @@ def split_captions(text: str) -> list[list[str]]:
 
         # The smallest width with the same number of lines leaves no short last line.
         lines = wrap(LINE)
-        width = next(
-            w
-            for w in range(math.ceil(len(sentence) / len(lines)), LINE + 1)
-            if len(wrap(w)) <= len(lines)
-        )
-        lines = wrap(width)
+        lines = next(wrap(w) for w in range(1, LINE + 1) if len(wrap(w)) <= len(lines))
         captions += [lines[i : i + 2] for i in range(0, len(lines), 2)]
     return captions
 

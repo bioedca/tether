@@ -33,7 +33,7 @@ _spec.loader.exec_module(narrate)
 
 SAMPLE = _REPO / narrate.SOURCES / "sample" / "script.md"
 TITLES = [name for name, _ in narrate.read_script(SAMPLE.read_text(encoding="utf-8"))[1]]
-IDS = [f"step-{i}" for i in range(1, len(TITLES) + 1)]
+IDS = ["open-project", "next-molecule", "accept-molecule"]
 CUE = re.compile(r"(\d\d):([0-5]\d):([0-5]\d)\.(\d{3}) --> (\d\d):([0-5]\d):([0-5]\d)\.(\d{3})")
 
 
@@ -52,10 +52,9 @@ def copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     video.mkdir(parents=True)
     (root / "scripts" / "video").mkdir(parents=True)
     shutil.copy(SAMPLE, video)
+    shutil.copy(SAMPLE.with_name("steps.toml"), video)
     for path in (narrate.DICTIONARY, narrate.SETTINGS):
         shutil.copy(_REPO / path, root / path)
-    steps = [f'[[step]]\nid = "{i}"\ntitle = "{t}"\n' for i, t in zip(IDS, TITLES, strict=True)]
-    (video / "steps.toml").write_text("version = 1\n" + "".join(steps), encoding="utf-8")
     (root / "page.md").write_text("Tether shows [smFRET](x.md)\n**traces**.\n", encoding="utf-8")
     git(tmp_path, "init", "-q", "-b", "main", str(root))
     git(root, "add", ".")
@@ -183,6 +182,26 @@ def test_each_request_has_the_dictionary_and_an_old_sound_is_not_sent_again(
     git(copy, "push", "-q", narrate.REPOSITORY, "main")
     assert narrate.main(command) == 0
     assert len(sent) == 4
+    (tmp_path / "sounds" / "sample" / f"{IDS[1]}.mp3").unlink()
+    assert narrate.main(command) == 0
+    assert (tmp_path / "sounds" / "sample" / f"{IDS[1]}.mp3").exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Use the arrow key to pick a molecule first and press the space bar to accept a trace.",
+        "W" * 50,
+        " ".join("a" * (1 + i * 7 % 13) for i in range(80)) + ". Short one. " + "b" * 42,
+    ],
+)
+def test_each_text_divides_into_captions(text: str) -> None:
+    """Two full lines, a word longer than a line and a long text lose no word."""
+    captions = narrate.split_captions(text)
+    assert " ".join(" ".join(lines) for lines in captions) == text
+    for line in (line for lines in captions for line in lines):
+        assert len(line) <= narrate.LINE or " " not in line
+    assert all(1 <= len(lines) <= 2 for lines in captions)
 
 
 @pytest.mark.parametrize("changed", ["script", "dictionary"])
