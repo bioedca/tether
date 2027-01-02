@@ -249,6 +249,28 @@ def test_the_legend_goes_back_into_a_plot_with_room(show) -> None:
             assert ours.extents == pytest.approx(theirs.extents, abs=2)
 
 
+@pytest.mark.parametrize("width", [2.6, 2.82, 9])
+def test_the_title_of_one_layer_is_whole_in_a_narrow_figure(store, width) -> None:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    from tether.services.plots import place_preview_texts, prepare_preview, preview_height
+
+    figure = compose_plot(store[0], DWELL, _layers(store, ["WT"]), model_name=MODEL).figure
+    FigureCanvasAgg(figure)
+    figure.set_size_inches(width, 4)
+    prepare_preview(figure, DWELL)
+    figure.set_size_inches(width, max(preview_height(figure, 200), 400) / 100)
+    place_preview_texts(figure)
+    figure.canvas.draw()
+    axes = figure.axes[0]
+    title = axes.title.get_window_extent()
+    assert axes.title.get_text() == "Dwell survival — state 0"
+    assert title.x0 >= 0 and title.x1 <= figure.bbox.width
+    if width == 9:  # with room, it is over the middle of the plot, as in a file
+        middle = (title.x0 + title.x1) / 2
+        assert middle == pytest.approx((axes.bbox.x0 + axes.bbox.x1) / 2, abs=1)
+
+
 @pytest.mark.parametrize("names", [None, SHORT[:2], SHORT[:3], SHORT])
 def test_the_smallest_page_has_density_panels_to_read(show, names) -> None:
     """A panel is 120 pixels high, or as high as the labels and the color bar leave it wide."""

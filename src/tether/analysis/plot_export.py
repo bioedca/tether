@@ -723,6 +723,9 @@ class _FigureLayout(ConstrainedLayoutEngine):
         result = self._above_the_footer(fig)
         for note in notes:
             note.move_inside()
+        under = getattr(fig, _UNDER_ATTR, None)
+        if under is not None:
+            under.move_title_inside()
         return result
 
     def _above_the_footer(self, fig: Figure) -> Any:
@@ -959,6 +962,15 @@ class _UnderThePlot:
             top += self._box(text).height + gap
         self.legend.set_bbox_to_anchor((left, top), IdentityTransform())
         return float(top + self._box(self.legend).height - bottom)
+
+    def move_title_inside(self) -> None:
+        """Move the title to the left where its end would be outside the figure."""
+        title, figure = self.ax.title, self.ax.figure
+        title.set_x(0.5)
+        box = self._box(title)
+        over = box.x1 - (1 - _FOOTER_MARGIN) * figure.bbox.width
+        if over > 0:
+            title.set_x(0.5 - min(over, box.x0) / self.ax.bbox.width)
 
     def has_room(self) -> bool:
         """Whether each text is inside the axes, off the curves and clear of the others."""
