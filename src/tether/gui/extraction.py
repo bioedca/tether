@@ -109,8 +109,7 @@ for the run, the ``import`` command for a frame time typed on the Import dock, a
 helpers of [`tether.services.preview`][] for the form, the preview, the stage rows, the spot
 views and the donor-side note, and
 [`describe_movie`][tether.services.movie_import.describe_movie] for the summary line. That
-read runs on a worker, because a ``.vsi`` movie starts a Java process; the page keeps the frame
-size from it for [`mapped_acceptor_half`][] (#2786).
+read runs on a worker, because a ``.vsi`` movie starts a Java process (#2786).
 
 The module imports no Qt at import time; the class imports it when it is built.
 """
@@ -1003,9 +1002,6 @@ class ExtractionSection:
         self._result_lines: list[tuple[str, str, str]] = []
         self._frame_shape: tuple[int, int] | None = None
         self._inputs_shown: _Inputs | None = None
-        # The frame shape of each movie that the summary line read, kept for the result of a
-        # run: the chooser can hold another movie when the run ends (#2786).
-        self._shapes_read: dict[str, tuple[int, int]] = {}
         page = self._widget = QtWidgets.QWidget()
         page.setAccessibleName("Prepare section")
         # The content scrolls inside the page, so the page does not raise the minimum size
@@ -1857,7 +1853,6 @@ class ExtractionSection:
         if outcome.context != self._movie_field.text().strip():
             return  # the chooser holds another movie now; its own read follows
         if outcome.state is TaskState.DONE:
-            self._shapes_read[outcome.context] = outcome.value.frame_shape
             self._summary_label.setText(movie_summary(outcome.value, self.given_frame_time()))
             self._show_frame_time(outcome.value.frame_time, outcome.context)
         else:
@@ -2650,9 +2645,7 @@ class ExtractionSection:
                     summary,
                     donor_side=inputs.profile.donor_side,
                     map_file=map_file,
-                    acceptor_half=mapped_acceptor_half(
-                        summary, self._shapes_read.get(inputs.movie)
-                    ),
+                    acceptor_half=mapped_acceptor_half(summary),
                     added=inputs.into is not None,
                 )
                 sentence = f"{sentence}; {remedy}"
@@ -3024,32 +3017,30 @@ def _donor_side_prefix(level: str, summary: ExtractionSummary) -> str:
     return "Donor side: "
 
 
-def mapped_acceptor_half(
-    summary: ExtractionSummary, frame_shape: tuple[int, int] | None
-) -> str | None:
+def mapped_acceptor_half(summary: ExtractionSummary) -> str | None:
     """Return the half of the frame that a run with a map read the acceptor from (#2650).
 
-    ``"left"``, ``"right"``, ``"top"`` or ``"bottom"``, from the spots that the project of
-    ``summary`` holds for its movie, in the camera frame: a map's own crops can be read after a
-    turn or a flip. ``frame_shape`` is the ``(height, width)`` of that frame, or ``None`` when
-    it is not known. This opens no movie file, so the window can call it (#2786).
+    ``"left"``, ``"right"``, ``"top"`` or ``"bottom"``, from the spots and the frame size that
+    the project of ``summary`` holds for its movie (#2811), in the camera frame: a map's own
+    crops can be read after a turn or a flip. This opens no movie file, so the window can call
+    it (#2786), and the file can be gone or changed.
 
-    ``None`` for a native fit, whose options name the half, and when the spots do not tell: the
-    frame shape is not known, they cannot be read, the movie file is not available, or the
-    middle of the frame, where a native fit cuts it, does not part the two channels.
+    ``None`` for a native fit, whose options name the half, and when the project does not tell:
+    it cannot be read, it holds no spots or no frame size for the movie, or the middle of the
+    frame, where a native fit cuts it, does not part the two channels.
     """
-    if summary.registration_source == "native" or frame_shape is None:
+    if summary.registration_source == "native":
         return None
     from tether.services.movies import read_project_movies
 
     try:
         movies = read_project_movies(summary.output_path).movies
         movie = next((m for m in movies if m.movie_id == summary.movie_id), None)
-        if movie is None or not movie.available or not len(movie.donor_xy):
+        if movie is None or not all(movie.frame_shape) or not len(movie.donor_xy):
             return None
     except (OSError, KeyError, ValueError):
         return None
-    height, width = frame_shape
+    height, width = movie.frame_shape
     donor, acceptor = movie.donor_xy, movie.acceptor_xy
     # The channels are apart along the axis on which the acceptor lies farthest from its donor.
     apart = abs((acceptor - donor).mean(axis=0))

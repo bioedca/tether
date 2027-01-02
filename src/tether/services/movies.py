@@ -137,6 +137,9 @@ class ProjectMovie:
     file_size, mtime:
         The row's recorded fast signature (PRD §5.4), zero where the row records none.
         [`open_project_movie`][] compares the file with it again just before it opens.
+    frame_shape:
+        The ``(height, width)`` of the whole camera frame that the row records, in pixels,
+        also when the file cannot be shown; zeros where the row records none (#2811).
     """
 
     movie_id: str
@@ -149,6 +152,7 @@ class ProjectMovie:
     molecule_keys: tuple[str, ...] = ()
     file_size: int = 0
     mtime: float = 0.0
+    frame_shape: tuple[int, int] = (0, 0)
 
     @property
     def available(self) -> bool:
@@ -515,6 +519,7 @@ def read_project_movies(path: str | PathLike[str]) -> ProjectMovies:
                 molecule_keys=keys,
                 file_size=file_size,
                 mtime=mtime,
+                frame_shape=(int(row["height"]), int(row["width"])),
             )
         )
     return ProjectMovies(movies=tuple(out), aperture_radius=radius)

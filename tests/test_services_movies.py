@@ -99,6 +99,17 @@ def test_a_movie_row_carries_its_file_and_its_spots_in_frame_pixels(tmp_path) ->
     np.testing.assert_allclose(movie.acceptor_xy, acceptor + [64.0, 0.0])
 
 
+def test_a_movie_row_gives_its_frame_size_without_the_file(tmp_path) -> None:
+    """The size is the recorded one, for a movie whose file is gone too (#2811)."""
+    path = _store(tmp_path, uri="gone.tif")
+    _set_movie_row(path, height=64, width=128)
+
+    (movie,) = read_project_movies(path).movies
+
+    assert not movie.available
+    assert movie.frame_shape == (64, 128)
+
+
 def test_a_relative_uri_is_read_against_the_project_folder(tmp_path) -> None:
     (tmp_path / "raw").mkdir()
     (tmp_path / "raw" / "m.tif").write_bytes(b"x")

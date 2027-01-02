@@ -1378,13 +1378,13 @@ def test_swapped_halves_are_a_warning_that_names_the_pages_controls(
         assert options.channel_layout == summary.channel_layout.exchanged()
 
 
-def _spots_movie(donor_xy, acceptor_xy, path, available=True):
+def _spots_movie(donor_xy, acceptor_xy, frame_shape=_SHAPE):
     from types import SimpleNamespace
 
     xy = (np.asarray(points, dtype=float).reshape(-1, 2) for points in (donor_xy, acceptor_xy))
     donor, acceptor = xy
     return SimpleNamespace(
-        movie_id="m", path=path, available=available, donor_xy=donor, acceptor_xy=acceptor
+        movie_id="m", frame_shape=frame_shape, donor_xy=donor, acceptor_xy=acceptor
     )
 
 
@@ -1414,35 +1414,31 @@ def test_the_remedy_beside_a_map_names_the_half_of_its_acceptor(
 
     from tether.services import movies
 
-    found = SimpleNamespace(movies=(_spots_movie(donor, acceptor, "movie.tif"),))
+    found = SimpleNamespace(movies=(_spots_movie(donor, acceptor),))
     monkeypatch.setattr(movies, "read_project_movies", lambda _path: found)
     summary = _swapped_summary(source)
-    assert ex.mapped_acceptor_half(summary, _SHAPE) == half
-    another = dataclasses.replace(summary, movie_id="another")
-    assert ex.mapped_acceptor_half(another, _SHAPE) is None
+    assert ex.mapped_acceptor_half(summary) == half
+    assert ex.mapped_acceptor_half(dataclasses.replace(summary, movie_id="another")) is None
     remedy = ex.swapped_remedy(summary, donor_side="left", map_file="beads.npz", acceptor_half=half)
     assert given in remedy
     _names_no_command(remedy)
 
 
-@pytest.mark.parametrize(("available", "shape"), [(False, _SHAPE), (True, None)])
-def test_a_movie_that_is_not_available_or_not_read_names_no_half(
-    monkeypatch, available, shape
-) -> None:
+def test_a_project_without_the_frame_size_names_no_half(monkeypatch) -> None:
     """The middle of the frame is not known then, so the line says where to look (#2650)."""
     from types import SimpleNamespace
 
     from tether.services import movies
 
-    movie = _spots_movie(_DONOR, _ACCEPTOR, "movie.tif", available=available)
+    movie = _spots_movie(_DONOR, _ACCEPTOR, frame_shape=(0, 0))
     monkeypatch.setattr(
         movies, "read_project_movies", lambda _path: SimpleNamespace(movies=(movie,))
     )
-    assert ex.mapped_acceptor_half(_swapped_summary("map-file"), shape) is None
+    assert ex.mapped_acceptor_half(_swapped_summary("map-file")) is None
 
 
 def test_a_native_fit_reads_no_project_for_its_remedy() -> None:
-    assert ex.mapped_acceptor_half(_swapped_summary("no layout"), _SHAPE) is None
+    assert ex.mapped_acceptor_half(_swapped_summary("no layout")) is None
 
 
 def _start_swapped_run(page, tmp_path, monkeypatch, donor_side="left") -> None:
@@ -1501,7 +1497,7 @@ def test_following_the_remedy_of_a_map_exchanges_the_halves(
 def test_a_run_does_not_wait_for_a_movie_that_is_still_being_read(
     page, qtbot, tmp_path, monkeypatch
 ) -> None:
-    """The frame size is not known then, so the line says where to look (#2786)."""
+    """The line names the half all the same: the project holds the frame size (#2811)."""
     import threading
 
     let_go = threading.Event()
@@ -1511,10 +1507,28 @@ def test_a_run_does_not_wait_for_a_movie_that_is_still_being_read(
         _start_swapped_run(page, tmp_path, monkeypatch)
         _wait(qtbot, page)
         assert page.summary_busy
-        text = page.donor_side_label.text()
-        assert "set Donor half to the half where the Movie panel of Curate shows" in text
+        assert " and set Donor half to right. Then" in page.donor_side_label.text()
     finally:
         let_go.set()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_movie_replaced_by_one_of_another_size_has_its_half_named(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    """The middle is that of the movie that was extracted, not of the one read first (#2811)."""
+    path = tmp_path / "movie.tif"
+    wide = np.zeros((_N_FRAMES, _SHAPE[0], 2 * _SHAPE[1]), dtype=">u2")
+    tifffile.imwrite(path, wide, photometric="minisblack", byteorder=">")
+    page.set_movie(path)
+    _wait_summary(qtbot, page)
+    assert f"{2 * _SHAPE[1]} × {_SHAPE[0]} px" in page.summary_label.text()
+    _write_movie(path)
+    _start_swapped_run(page, tmp_path, monkeypatch)
+    _wait(qtbot, page)
+    # The spots of both channels lie in the left half of the movie that was read first.
+    assert " and set Donor half to right. Then" in page.donor_side_label.text()
 
 
 @pytest.mark.parametrize("source", list(_REMEDY_OPTIONS))
