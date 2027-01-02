@@ -1011,8 +1011,8 @@ def write_idealization_model(
     has no lock to hold, and publishes on the guard alone.
 
     A write with a guard holds the transition lock of the project from before the copy until
-    the replace has ended, as ``guarded_project_write`` does (#2482), so the store of a fit
-    loses no approval that another thread records beside it.
+    the replace has ended, as ``guarded_project_write`` does (#2482). The store of a fit
+    then loses no approval that another thread records beside it.
     """
     import h5py
 

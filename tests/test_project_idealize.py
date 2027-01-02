@@ -1529,7 +1529,7 @@ def test_an_approval_that_another_thread_records_while_a_fit_is_stored_stays(
 
     proj, keys = _build_store(tmp_path / "e.tether", _step_trace(2, 12), _step_trace(2, 12))
     copy = idealize.copy2
-    beside = ApprovalBeside(proj)
+    beside = ApprovalBeside(proj, monkeypatch)
 
     def copy_then_approve(source, stage) -> None:
         copy(source, stage)

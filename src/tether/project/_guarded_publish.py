@@ -444,12 +444,15 @@ def guarded_project_write(
     its own.
 
     A guarded write holds the transition lock of the project from before the copy until the
-    publish has ended (#2482, ADR-0112), so a row that another thread of this process writes
-    under that lock, such as an approval, is in the copy or comes after the publish. The
-    lock is reentrant: a caller can hold it already. It is taken before
+    publish has ended (#2482, ADR-0112). A row that another thread of this process writes
+    under that lock, such as an approval, is then in the copy or comes after the publish.
+    The lock is reentrant: a caller can hold it already. It is taken before
     ``WINDOW_WRITE_GUARD`` and before [`holding`][tether.project.lock.holding], so the caller
     holds neither of them. Compute a long result before the block, because the other thread
     waits for all of it.
+
+    A block can stage a second project. It does not wait for a thread that writes to that
+    project: the inner write is refused with [`LockError`][tether.project.lock.LockError].
     """
     canonical_path = Path(project_path)
     if write_guard is None:

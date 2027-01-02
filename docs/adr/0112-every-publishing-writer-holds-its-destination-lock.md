@@ -457,10 +457,12 @@ But ten staged writers did not take that lock, so an approval recorded beside on
 **The rule.** A staged write with a guard holds the transition lock from before its first check and
 its copy until its replace has ended. Two functions take the lock, and no caller has to:
 
-- `guarded_project_write` takes it for each writer that stages through it. These are the correction,
-  γ and leakage passes, the correct stage of a batch, the append and the re-extraction of a movie,
-  the append of a reconstruction, a deposit record, and the upgrade of an old project that gains its
-  source registry. A nested stage takes nothing, because the enclosing write has the lock.
+- `guarded_project_write` takes it for each writer that stages through it. The writers that did not
+  have the lock before are the correction, γ and leakage passes, the correct stage of a batch, the
+  append and the re-extraction of a movie, the append of a reconstruction, a deposit record, and the
+  upgrade of an old project that gains its source registry. The other callers, such as a snapshot or
+  a calibration window, took the lock themselves and still do. A nested stage takes nothing, because
+  the enclosing write has the lock.
 - `write_idealization_model` makes its own copy, so it takes the lock itself.
 
 **The order.** A thread takes the three locks in this order, and it can leave out any of them:
@@ -471,7 +473,17 @@ its copy until its replace has ended. Two functions take the lock, and no caller
    briefly.
 
 A thread that has the second or the third lock therefore starts no staged write. Two threads that
-keep to this order cannot each wait for the other.
+keep to this order for one project cannot each wait for the other.
+
+**Two projects.** A thread that has the transition lock of one project does not wait for that of a
+second project. If another thread has the second lock, the acquire is refused with `LockError`. Two
+threads that each stage one project inside a stage of the other would otherwise wait with no end. No
+writer of Tether does this today: the only second lock that one takes is that of its own stage, which
+no other thread knows.
+
+**A fork.** A child process starts with no transition lock. The thread that held one in the parent
+is not in the child, so nothing there could release it. The writer lock of the parent still refuses
+the child.
 
 **Which writers take the lock.** Each staged write with a guard takes it. So do the writes in place
 that must not land between the steps of another write: approvals, labels, categories, a window that
@@ -500,6 +512,8 @@ The window starts no other project write while a background task runs, so today 
 two threads waits.
 
 Enforced by `tests/test_project_guarded_publish.py`, `tests/test_project_idealize.py` and
-`tests/test_deposits.py`: for each writer above, an approval that another thread records after the
-copy is in the published project. A staged write that waits for the transition lock holds neither
-of the other two and has made no copy, and a thread that has the transition lock can start one.
+`tests/test_deposits.py`: for each writer that gained the lock, an approval that another thread
+records after the copy waits for that lock, and it is in the published project. A staged write that
+waits for the transition lock holds neither of the other two and has made no copy, and a thread that
+has the transition lock can start one. Two threads that nest two projects in opposite orders both
+end, and a forked child can take the lock.

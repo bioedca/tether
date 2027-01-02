@@ -2097,7 +2097,7 @@ def test_an_approval_that_another_thread_records_during_a_staged_write_stays(
     path = tmp_path / "x.tether"
     build(path)
     project = Project.open(path)
-    beside = ApprovalBeside(project)
+    beside = ApprovalBeside(project, monkeypatch)
     copy, copies = _guarded_publish.copy2, []
 
     def copy_then_approve(source: Path, stage: Path) -> None:
@@ -2132,7 +2132,7 @@ def test_a_staged_write_waits_for_the_transition_lock_with_no_other_lock(
     transition_lock = correction_states._transition_lock
     asked = threading.Event()
 
-    def lock_and_tell(target: Path) -> threading.RLock:
+    def lock_and_tell(target: Path) -> correction_states._TransitionLock:
         if threading.current_thread() is other:
             asked.set()
         return transition_lock(target)
@@ -2188,3 +2188,63 @@ def test_a_staged_write_runs_in_a_thread_that_has_the_transition_lock(tmp_path: 
     other.join(timeout=30)
     assert not other.is_alive()
     assert _has_the_attribute(path)
+
+
+def test_two_threads_that_nest_two_projects_in_opposite_orders_both_end(tmp_path: Path) -> None:
+    """A write inside a write of another project is refused and does not wait (#2482, ADR-0112)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import guarded_project_write
+
+    paths = [create_project(tmp_path / name) for name in ("a.tether", "b.tether")]
+    both_staged = threading.Barrier(2, timeout=30)
+    ends: list[BaseException | None] = []
+
+    def nest(outer: Path, inner: Path) -> None:
+        try:
+            with guarded_project_write(outer, write_guard=lambda: None, label="outer"):
+                both_staged.wait()
+                _write_an_attribute(inner, lambda: None)
+        except BaseException as exc:  # noqa: BLE001 - examined below
+            ends.append(exc)
+        else:
+            ends.append(None)
+
+    threads = [
+        threading.Thread(target=nest, args=order, daemon=True) for order in (paths, paths[::-1])
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads)
+    refusals = [end for end in ends if end is not None]
+    assert refusals and all(type(end) is lock.LockError for end in refusals)
+    assert "in the middle of a write" in str(refusals[0])
+    assert all(_no_stage_left(path) for path in paths)
+    for path in paths:  # both locks are free again, and a thread with none of them waits
+        _write_an_attribute(path, lambda: None)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires POSIX fork")
+def test_a_forked_child_can_take_a_transition_lock_that_a_thread_of_its_parent_has(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "x.tether"
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with correction_states._transition_lock(path):
+            held.set()
+            release.wait(timeout=30)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    assert held.wait(timeout=30)
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - the exit status is the result
+        os._exit(0 if correction_states._transition_lock(path).acquire(blocking=False) else 1)
+    _, status = os.waitpid(pid, 0)
+    assert not correction_states._transition_lock(path).acquire(blocking=False)  # still held here
+    release.set()
+    holder.join(timeout=30)
+    assert os.waitstatus_to_exitcode(status) == 0
