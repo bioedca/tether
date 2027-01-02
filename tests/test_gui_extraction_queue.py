@@ -10,6 +10,7 @@ from small synthetic movies:
 * a queue whose window closes in the middle is shown by the next window, which completes it;
 * each row shows its state while the queue runs, and a deferred stage after it;
 * the map file, the condition and the frame time of the page go to each movie (#2644);
+* a movie pair is one row, and the geometry steps of the page go to each movie (#2761);
 * a queue into the open project runs under the lock that the window holds, and takes no other.
 """
 
@@ -32,6 +33,7 @@ pytest.importorskip("tifffile")
 
 import test_batch_into as batch_helpers  # noqa: E402
 import test_batch_map_file as map_helpers  # noqa: E402
+import test_batch_pairs as pairs  # noqa: E402
 from test_project_append import _movie_b, _no_stage_left, _project_with_a  # noqa: E402, PLC2701
 from tether.cli import main  # noqa: E402
 from tether.gui import extraction_queue as queue_mod  # noqa: E402
@@ -39,6 +41,7 @@ from tether.gui.extraction_queue import DONE, FAILED, FLAGGED, RUNNING, WAITING 
 from tether.project import extract as project_extract  # noqa: E402
 from tether.project import lock  # noqa: E402
 from tether.services.batch import BatchRequest, run  # noqa: E402
+from tether.services.movie_import import GeometryChoice  # noqa: E402
 from tether.services.profile import write_profile  # noqa: E402
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
@@ -49,7 +52,7 @@ pytestmark = [
 
 #: A new id, or a time in UTC: what two runs with the same options give differently.
 _OWN = re.compile(
-    r"\b(?:mov|mol|gen|cal)-[0-9a-f]{8}[0-9a-f-]{24,28}|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[.\d]*(?:Z|\+00:00)"
+    r"\b(?:mov|mol|gen|cal|src)-[0-9a-f]{8}[0-9a-f-]{24,28}|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[.\d]*(?:Z|\+00:00)"
 )
 
 
@@ -538,7 +541,7 @@ def test_a_queue_does_not_start_into_an_open_project_that_is_read_only(make_page
 def test_movies_come_from_the_import_dock_and_a_row_can_be_removed(make_page, tmp_path) -> None:
     folder = batch_helpers._folder(tmp_path, 2)
     movies = sorted(folder.iterdir())
-    page = make_page(import_movies=lambda: movies)
+    page = make_page(import_movies=lambda: [(movie, None) for movie in movies])
     queue = page.queue
     assert queue.table.rowCount() == 0
     assert queue.add_from_import() is True
@@ -555,6 +558,65 @@ def test_movies_come_from_the_import_dock_and_a_row_can_be_removed(make_page, tm
     assert page.messages[-1] == "The extraction queue has 0 movie(s)"
     assert queue.start() is False
     assert page.messages[-1] == "Extraction queue not started: add movies first"
+
+
+def test_the_queue_extracts_a_pair_and_a_movie_with_steps(
+    make_page, qtbot, tmp_path, monkeypatch, capsys
+) -> None:
+    """The store is that of ``tether batch --into`` with the same pair and steps (#2761)."""
+    donor, acceptor = pairs._channels()
+    files = [
+        pairs._write(tmp_path / "d.tif", donor[::-1]),
+        pairs._write(tmp_path / "a.tif", acceptor[::-1]),
+    ]
+    single = pairs._write(tmp_path / "single.tif", np.hstack([donor, acceptor])[::-1])
+    page = make_page(import_movies=lambda: [(files[0], files[1]), (single, None)])
+    page.use_movie(single, GeometryChoice(frame_steps="flip v"))
+    assert page.queue.add_from_import() is True
+    assert _cells(page, 0) == ["d.tif + a.tif", "single.tif"]
+    assert page.queue.add_from_import() is True and len(page.queue.rows) == 2  # not twice
+    project = tmp_path / "queue" / "experiment.tether"
+    _into(monkeypatch, project)
+    assert page.queue.start() is True
+    _wait(qtbot, page)
+    assert _states(page) == [DONE, DONE] and _cells(page, 2) == ["3", "3"]
+
+    batch = tmp_path / "batch" / "experiment.tether"
+    arguments = ["batch", str(single), "--pair", str(files[0]), str(files[1])]
+    assert main([*arguments, "--frame-steps", "flip v", "--into", str(batch)]) == 3
+    capsys.readouterr()
+    assert _store(project) == _store(batch)
+
+
+def test_a_cut_queue_keeps_its_pairs_and_its_steps(make_page, tmp_path) -> None:
+    donor, acceptor = pairs._channels()
+    files = (pairs._write(tmp_path / "d.tif", donor), pairs._write(tmp_path / "a.tif", acceptor))
+    first = make_page(import_movies=lambda: [files])
+    first.use_movie(files[0], GeometryChoice(frame_steps="flip v"), None, files[1])
+    first.queue.add_from_import()
+    request = _request(first, tmp_path)
+    assert request.pairs == tuple(map(str, files)) and request.movies == ()
+    assert request.frame_steps == "flip v"
+    first.queue._request = request  # as a run that has started and is cut
+    first.queue._keep()
+    again = make_page().queue
+    assert [row.files for row in again.rows] == [files]
+    assert "the geometry steps (whole frame: flip v)" in again.note
+
+
+def test_a_queue_with_a_pair_refuses_what_is_for_one_frame(make_page, tmp_path) -> None:
+    donor, acceptor = pairs._channels()
+    files = (pairs._write(tmp_path / "d.tif", donor), pairs._write(tmp_path / "a.tif", acceptor))
+    single = pairs._write(tmp_path / "s.tif", np.hstack([donor, acceptor]))
+    page = make_page(import_movies=lambda: [files, (single, None)])
+    page.queue._into = tmp_path / "experiment.tether"
+    page.queue.add_from_import()
+    page.set_field("donor_side", "right")
+    assert page.queue.request() is None
+    assert "Put the pairs in a queue of their own" in page.messages[-1]
+    page.queue.table.selectRow(1)
+    assert page.queue.remove_selected()  # the pair alone: the options of a frame are not read
+    assert page.queue.request().donor_side == "left"
 
 
 def test_the_queue_goes_on_with_the_map_file_the_condition_and_the_frame_time(

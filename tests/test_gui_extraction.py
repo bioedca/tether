@@ -41,6 +41,7 @@ from tether.project.extract import ExtractionSummary, ExtractOptions  # noqa: E4
 from tether.project.preview import STAGES, preview_extraction  # noqa: E402
 from tether.services import RequestError  # noqa: E402
 from tether.services import preview as sp  # noqa: E402
+from tether.services.movie_import import ChannelMap, GeometryChoice  # noqa: E402
 
 _BG, _AMP, _SIGMA = 80.0, 400.0, 1.5
 _SHAPE = (64, 96)  # 48-px halves, donor on the left
@@ -3383,6 +3384,57 @@ def test_the_plan_line_names_the_layout_the_run_applies() -> None:
     assert ex.plan_text("m1.tif", "native", None, ExtractOptions(donor_side="right")) == (
         "A new project from m1.tif: side-by-side layout, donor right; a native fit"
     )
+
+
+@needs_qt
+def test_a_pair_holds_for_its_donor_and_what_cannot_read_it_says_so(page, tmp_path) -> None:
+    """The page's own checks for a movie pair and geometry steps (#2761)."""
+    section = page
+    section.use_movie("d.tif", GeometryChoice(frame_steps="rotate 90"), None, "a.tif")
+    assert section.acceptor_movie() == "a.tif"
+    assert section.preview() is False and "Import dock" in section.error_label.text()
+    assert section.review_inputs() is None and "Extract…" in section.error_label.text()
+    section.set_registration("tmap", "beads.tmap")
+    assert section.extract(tmp_path / "x.tether") is False
+    assert "not for a movie pair" in section.error_label.text()
+    section.set_movie("other.tif")  # the pair goes with its donor file, and the steps stay
+    assert section.acceptor_movie() is None
+    assert section.geometry_label.text() == (
+        "Geometry steps from the Import dock (whole frame: rotate 90)."
+    )
+    section.remove_geometry()
+    assert section.geometry_label.isHidden() and not section.geometry_label.text()
+
+
+@needs_qt
+def test_a_preview_refuses_the_default_steps_of_a_map_unless_the_movie_has_none(
+    page, tmp_path, monkeypatch
+) -> None:
+    default = ChannelMap(tmp_path / "m.npz", "rotate 90", None, None, for_pair=False, stamp=(0, 0))
+    monkeypatch.setattr("tether.services.movie_import.read_channel_map", lambda _path: default)
+    page.use_movie("a.tif", GeometryChoice(channel_map=default))
+    assert page.review_inputs() is None and "geometry steps yet" in page.error_label.text()
+    page.use_movie("a.tif", GeometryChoice(channel_map=default, frame_steps="none"))
+    assert page.review_inputs() is not None
+
+
+@needs_qt
+def test_the_map_of_the_dock_goes_when_the_next_movie_has_none(page, tmp_path) -> None:
+    section = page
+    found = ChannelMap(tmp_path / "m.npz", None, None, None, for_pair=False, stamp=(0, 0))
+    section.use_movie("a.tif", GeometryChoice(channel_map=found))
+    assert section._source_combo.currentData() == "map-file"
+    section.use_movie("b.tif", GeometryChoice())
+    assert section._source_combo.currentData() == "native"
+
+
+def test_swapped_halves_of_a_pair_are_exchanged_in_the_import_dock() -> None:
+    summary = _swapped_summary("native")
+    remedy = ex.swapped_remedy(summary, donor_side="left", pair=True)
+    assert "select this pair, click Swap donor and acceptor" in remedy
+    steps = ex.swapped_remedy(summary, donor_side="left", channel_steps=True)
+    assert "select this movie, click Swap donor and acceptor" in steps
+    _names_no_command(remedy + steps)
 
 
 def test_the_plan_line_takes_a_half_layouts_default_donor() -> None:

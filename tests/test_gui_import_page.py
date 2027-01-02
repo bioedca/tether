@@ -11,9 +11,10 @@ page, the link again of a moved source and a frame time from you that stays not 
 confirmed, and the page as the Import dock of the shell's Prepare section. The last tests are the
 dock's usability (#1944): the outputs in view, a frame time typed before a project exists and
 carried into the extraction, the file names of the frame times, and the frame view's controls,
-in a narrow dock too (#2228). The file names come with no read of a molecule (#2055). Tab passes
-through the page's tables, and the arrow keys move inside them (#2229). The control with the focus
-has a mark and is in view (#2322).
+in a narrow dock too (#2228). A movie pair and a movie with geometry steps go to the extraction
+page, whose store is the one of ``tether extract`` (#2761). The file names come with no read of a
+molecule (#2055). Tab passes through the page's tables, and the arrow keys move inside them
+(#2229). The control with the focus has a mark and is in view (#2322).
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ import h5py  # noqa: E402
 import numpy as np  # noqa: E402
 import tifffile  # noqa: E402
 
+import test_batch_pairs as pairs  # noqa: E402
 from _gui_harness import build_project, needs_qt  # noqa: E402
 from tether.services import RequestRefused  # noqa: E402
 from tether.services import movie_import as mi  # noqa: E402
@@ -143,13 +145,15 @@ def test_a_layout_or_steps_that_do_not_fit_are_refused_with_the_reason() -> None
     assert "overlap" in mi.frame_view(frame, overlap).warning
 
 
-def test_an_extract_request_holds_the_layout_and_the_steps_and_refuses_a_pair(tmp_path) -> None:
+def test_an_extract_request_holds_the_layout_the_steps_and_a_pair(tmp_path) -> None:
     layout = mi.LayoutChoice(kind="top-bottom", donor="bottom")
     request = mi.extract_request("m.tif", "m.tether", layout, "rotate 90")
     assert (request.channel_layout, request.channel_layout_donor) == ("top-bottom", "bottom")
     assert request.frame_steps == "rotate 90"
-    with pytest.raises(RequestRefused, match="movie pair"):
-        mi.extract_request("d.tif", "d.tether", layout, acceptor_movie="a.tif")
+    # Each file of a pair is one whole channel, so the layout is not for it (#2761).
+    pair = mi.extract_request("d.tif", "d.tether", layout, "flip h", acceptor_movie="a.tif")
+    assert (pair.movie, pair.acceptor_movie, pair.frame_steps) == ("d.tif", "a.tif", "flip h")
+    assert pair.channel_layout is pair.channel_layout_donor is None
     with pytest.raises(RequestRefused, match="no applied movie"):
         mi.save_recipe(tmp_path / "r.json", [])
 
@@ -290,7 +294,7 @@ def page(qapp, qtbot):
     theme.install(qapp)
     used: list = []
     lines: list[str] = []
-    built = ImportPage(status=lines.append, use_movie=lambda p, t, f: used.append((p, t, f)))
+    built = ImportPage(status=lines.append, use_movie=lambda *given: used.append(given))
     qtbot.addWidget(built.widget)
     built.used = used  # type: ignore[attr-defined]
     built.lines = lines  # type: ignore[attr-defined]
@@ -418,12 +422,12 @@ def test_use_in_extraction_gives_the_movie_and_its_layout(page, qtbot, tmp_path)
     assert not page.use_in_extraction()  # not applied yet
     page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="bottom"))
     assert page.apply() and page.use_in_extraction()
-    ((path, texts, frame_time),) = page.used
-    assert path == tmp_path / "a.tif" and frame_time is None
-    assert texts["channel_layout"] == "top-bottom" and texts["channel_layout_donor"] == "bottom"
+    ((path, geometry, frame_time, acceptor),) = page.used
+    assert path == tmp_path / "a.tif" and frame_time is None and acceptor is None
+    assert (geometry.layout.kind, geometry.layout.donor) == ("top-bottom", "bottom")
     page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="bottom"), "rotate 90")
-    assert page.apply() and not page.use_in_extraction()
-    assert "frame steps" in page.message
+    assert page.apply() and page.use_in_extraction()
+    assert page.used[-1][1].frame_steps == "rotate 90"
 
 
 @needs_qt
@@ -596,32 +600,29 @@ def test_two_movies_that_would_write_one_project_are_refused_by_name(page, qtbot
 
 
 @needs_qt
-def test_a_recipe_leaves_out_a_pair_and_says_so(page, qtbot, tmp_path) -> None:
-    from tether.services.recipe import read_recipe
+def test_the_recipe_of_a_pair_runs(page, qtbot, tmp_path) -> None:
+    from tether.cli import main
 
-    _add(
-        page,
-        qtbot,
-        _write_movie(tmp_path / "d.tif"),
-        _write_movie(tmp_path / "a.tif", seed=1),
-        _write_movie(tmp_path / "single.tif", seed=2),
-    )
-    page.movie_list.clearSelection()
-    page.movie_list.item(0).setSelected(True)
-    page.movie_list.item(1).setSelected(True)
-    assert page.pair_selected()
-    for row in (0, 1):
-        page.movie_list.setCurrentRow(row)
-        assert page.apply()
+    donor, _acceptor = _add_pair(page, qtbot, tmp_path)
+    assert page.apply()
     written = page.save_recipe(tmp_path / "r.json")
-    assert written is not None
-    assert [step.request.movie for step in read_recipe(written).steps] == [
-        str(tmp_path / "single.tif")
-    ]
-    assert "Left out" in page.message and "d.tif + a.tif" in page.message
-    page.movie_list.setCurrentRow(0)
-    assert not page.use_in_extraction()
-    assert "nor a recipe" in page.message
+    assert written is not None and page.message == "Recipe saved: r.json."
+    assert main(["run", str(written)]) == 0
+    with h5py.File(donor.with_suffix(".tether"), "r") as f:
+        assert len(f["movies/table"]) == 1 and len(f["molecules/table"]) == 3
+        assert {s["original_name"] for s in f["sources/table"]} == {b"d.tif", b"a.tif"}
+
+
+@needs_qt
+def test_one_frame_time_goes_with_a_pair_and_two_are_refused(page, qtbot, tmp_path) -> None:
+    donor, acceptor = _add_pair(page, qtbot, tmp_path)
+    assert page.apply()
+    page._typed[acceptor] = 0.05
+    assert page.use_in_extraction()
+    path, _geometry, frame_time, other = page.used[-1]
+    assert (path, frame_time, other) == (donor, 0.05, acceptor)
+    page._typed[donor] = 0.1
+    assert not page.use_in_extraction() and "type the same frame time" in page.message
 
 
 @needs_qt
@@ -863,6 +864,16 @@ def _spots_movie(path):
     return path
 
 
+def _add_pair(page, qtbot, folder) -> tuple:
+    """Add the two files of one acquisition to the dock as a movie pair; return their paths."""
+    donor, acceptor = pairs._channels()
+    files = pairs._write(folder / "d.tif", donor), pairs._write(folder / "a.tif", acceptor)
+    _add(page, qtbot, *files)
+    page.movie_list.selectAll()
+    assert page.pair_selected()
+    return files
+
+
 def _type_frame_time(page, text: str) -> None:
     table = page.details_table
     (row,) = [r for r in range(table.rowCount()) if table.item(r, 0).text() == "Frame time (s)"]
@@ -907,7 +918,7 @@ def test_a_typed_frame_time_reads_from_you_and_goes_with_the_movie(page, qtbot, 
     assert details["Shape"][1] == "from the file"  # a value from the file cannot be typed
     page.set_layout(mi.LayoutChoice())
     assert page.apply() and page.use_in_extraction()
-    ((path, _texts, frame_time),) = page.used
+    ((path, _geometry, frame_time, _acceptor),) = page.used
     assert (path, frame_time) == (tmp_path / "a.tif", 0.05)
     assert "with the frame time 0.05 s" in page.message
 
@@ -941,6 +952,63 @@ def test_a_frame_time_typed_before_a_project_reaches_the_new_project(
     assert (time.seconds, time.origin, time.verified) == (0.05, "user", False)
     with h5py.File(output, "r") as f:
         assert len(f["movies/table"]) == 1  # the movie went in once
+
+
+def _extract_as_the_command(shell, qtbot, tmp_path, movie, *options: str) -> None:
+    """Extract the movie of the page, and check that the store is that of ``tether extract``."""
+    from test_gui_extraction_queue import _store
+    from tether.cli import main
+
+    extraction, typed = shell.extraction, tmp_path / "typed" / "m.tether"
+    for folder in ("page", "typed"):
+        (tmp_path / folder).mkdir()
+    extraction.set_condition("WT")
+    assert extraction.extract(tmp_path / "page" / "m.tether"), extraction.error_label.text()
+    qtbot.waitUntil(lambda: not extraction.busy, timeout=60_000)
+    arguments = ["extract", str(movie), "-o", str(typed), "--condition", "WT", *options]
+    assert main(arguments) == 0
+    assert extraction.last_result is not None, extraction.result_label.text()
+    assert extraction.last_result.summary.n_molecules == 3
+    # After a new project, the page also calculates the feature values.
+    stored = [
+        entry for entry in _store(tmp_path / "page" / "m.tether") if "features" not in entry[0]
+    ]
+    assert stored == _store(typed)
+
+
+@needs_qt
+def test_a_pair_goes_from_the_dock_to_the_store_of_the_command(
+    section_shell, qtbot, tmp_path
+) -> None:
+    shell = section_shell("prepare", project=False)
+    donor, acceptor = _add_pair(shell.import_page, qtbot, tmp_path)
+    assert shell.import_page.apply() and shell.import_page.use_in_extraction()
+    label = shell.extraction.geometry_label
+    assert not label.isHidden() and "a.tif is the acceptor file" in label.text()
+    assert "channel_layout" not in shell.extraction.shown_options()
+    assert "d.tif + a.tif: a movie pair; a native fit" in shell.extraction._extract_plan()
+    _extract_as_the_command(shell, qtbot, tmp_path, donor, "--acceptor-movie", str(acceptor))
+
+
+@needs_qt
+def test_a_movie_with_steps_goes_from_the_dock_to_the_store_of_the_command(
+    section_shell, qtbot, tmp_path
+) -> None:
+    shell = section_shell("prepare", project=False)
+    page = shell.import_page
+    donor, acceptor = pairs._channels()
+    frame = np.hstack([donor, acceptor[:, ::-1]])  # the acceptor half is stored mirrored
+    movie = pairs._write(tmp_path / "turned.tif", np.rot90(frame, 1))
+    _add(page, qtbot, movie)
+    steps = {"frame_steps": "rotate 90", "acceptor_recipe": "flip h"}
+    page.set_geometry(mi.GeometryChoice(**steps))
+    assert page.apply() and page.use_in_extraction(), page.message
+    assert "whole frame: rotate 90; acceptor channel: flip h" in (
+        shell.extraction.geometry_label.text()
+    )
+    options = ("--frame-steps", "rotate 90", "--acceptor-recipe", "flip h")
+    options += ("--channel-layout", "side-by-side", "--layout-donor", "left")
+    _extract_as_the_command(shell, qtbot, tmp_path, movie, *options)
 
 
 @needs_qt

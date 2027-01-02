@@ -35,9 +35,10 @@ user:
   view. A **channel map** can split the frame in place of the layout; the frame view then
   outlines the map's channels. A map can bring default frame steps, and the page says whether
   they apply or the movie's own;
-* **saves a recipe** (#899) with one ``extract`` step for each applied movie, or **uses a
-  movie in the extraction page** beside it, which receives the movie, its layout and a frame
-  time typed for it. These two buttons stay in view below the page while it scrolls;
+* **saves a recipe** (#899) with one ``extract`` step for each applied movie or movie pair, or
+  **uses a movie in the extraction page** beside it, which receives the movie or the pair, each
+  geometry step applied to it (#2761) and a frame time typed for it. These two buttons stay in
+  view below the page while it scrolls;
 * on the open project, **links a missing source again** (#912) and **gives a missing frame
   time** (#911). A frame time from you shows as *from you, not verified* until **Confirm**.
   Both tables name a file in the first column, and its tooltip gives the whole name (#2300).
@@ -296,9 +297,10 @@ class ImportPage:
     """The Import dock of the Prepare section.
 
     ``status`` shows one line in the window's status bar; ``window`` parents the file dialogs;
-    ``use_movie`` receives ``(movie path, layout form texts, frame time)`` for **Use in
-    extraction**, the frame time being the seconds per frame typed for a movie whose file
-    records none, or ``None``; ``use_movie`` is ``None`` to hide that button.
+    ``use_movie`` receives ``(movie path, geometry, frame time, acceptor path)`` for **Use in
+    extraction**: the [`GeometryChoice`][tether.services.movie_import.GeometryChoice] applied,
+    the seconds per frame typed for a movie whose file records none, or ``None``, and the
+    acceptor file of a movie pair, or ``None``; ``use_movie`` is ``None`` to hide that button.
     ``write_blocked(feature)`` answers whether another background writer owns the project now
     (the shell's fit or correction pass), and reports it; the page asks it before each write,
     because such a writer replaces the whole file when it finishes and would drop the change.
@@ -314,7 +316,8 @@ class ImportPage:
         *,
         status: Callable[[str], None],
         window: Any = None,
-        use_movie: Callable[[Path, dict[str, str], float | None], None] | None = None,
+        use_movie: Callable[[Path, mi.GeometryChoice, float | None, Path | None], object]
+        | None = None,
         write_blocked: Callable[[str], bool] | None = None,
         frame_time_changed: Callable[[], None] | None = None,
         relinked: Callable[[], object] | None = None,
@@ -1578,9 +1581,14 @@ class ImportPage:
         finally:
             self._filling = False
 
-    def _typed_time(self, movie: mi.MovieDescription) -> float | None:
-        """Return the frame time typed for ``movie``, when its file records none."""
-        return self._typed.get(movie.path) if movie.frame_time is None else None
+    def _typed_times(self, entry: ImportEntry) -> set[float]:
+        """Return each frame time typed for a file of ``entry`` that records none."""
+        files = [movie for movie in (entry.donor, entry.acceptor) if movie is not None]
+        return {
+            self._typed[movie.path]
+            for movie in files
+            if movie.frame_time is None and movie.path in self._typed
+        }
 
     def _refresh_list(self, current: int | None) -> None:
         self._movie_list.blockSignals(True)
@@ -1596,17 +1604,16 @@ class ImportPage:
     # --- the outputs -----------------------------------------------------------------
 
     def recipe_requests(self) -> list[Any]:
-        """Return one ``extract`` request for each applied single movie, in list order.
+        """Return one ``extract`` request for each applied movie or movie pair, in list order.
 
-        Each project is ``<movie name>.tether`` beside the movie. A movie pair is left out,
-        because an extract step cannot hold one yet ([`excluded_pairs`][] names them). Raises
+        Each project is ``<movie name>.tether`` beside the movie, the donor file of a pair. Raises
         [`RequestRefused`][tether.services.base.RequestRefused] naming both movies when two
         of them would write the same project, such as ``sample.tif`` and ``sample.nd2``.
         """
         requests = []
         outputs: dict[Path, Path] = {}
         for entry in self._entries:
-            if not entry.applied or entry.is_pair:
+            if not entry.applied:
                 continue
             path = entry.donor.path
             output = path.with_suffix(".tether")
@@ -1618,34 +1625,25 @@ class ImportPage:
             outputs[output] = path
             requests.append(
                 mi.extract_request(
-                    path, output, entry.layout, entry.frame_steps, **entry.geometry.options()
+                    path,
+                    output,
+                    entry.layout,
+                    entry.frame_steps,
+                    acceptor_movie=None if entry.acceptor is None else entry.acceptor.path,
+                    **entry.geometry.options(),
                 )
             )
         return requests
 
-    def excluded_pairs(self) -> list[str]:
-        """Return the names of the applied movie pairs that a recipe leaves out."""
-        return [e.name for e in self._entries if e.applied and e.is_pair]
-
     def save_recipe(self, path: str | Path) -> Path | None:
-        """Write a recipe with one ``extract`` step for each applied single movie.
+        """Write a recipe with one ``extract`` step for each applied movie or movie pair.
 
-        Returns the recipe's path, or ``None`` with the reason in the message. The message
-        names each applied movie pair that the recipe leaves out.
+        Returns the recipe's path, or ``None`` with the reason in the message.
         """
-        pairs = self.excluded_pairs()
-        left_out = (
-            f" Left out (a recipe cannot hold a movie pair yet): {', '.join(pairs)}"
-            if pairs
-            else ""
-        )
-        typed = [
-            e.name
-            for e in self._entries
-            if e.applied and not e.is_pair and self._typed_time(e.donor) is not None
-        ]
+        left_out = ""
+        typed = [e.name for e in self._entries if e.applied and self._typed_times(e)]
         if typed:
-            left_out += (
+            left_out = (
                 f" A recipe cannot hold a frame time yet; give the one you typed for "
                 f"{', '.join(typed)} on the project after the run."
             )
@@ -1658,35 +1656,30 @@ class ImportPage:
         return written
 
     def use_in_extraction(self) -> bool:
-        """Give the selected movie, its applied layout and a typed frame time to extraction.
+        """Give the selected movie or pair, its applied geometry and a typed frame time.
 
-        A frame time typed for a movie whose file records none goes with it, and the new
-        project records it as *from you, not verified* (#1944).
+        The extraction page gets the layout or the channel map, and each geometry step
+        (#2761). A frame time typed for a movie whose file records none goes with it, and the
+        new project records it as *from you, not verified* (#1944).
         """
         entry = self._current()
         if self._use_movie is None or entry is None or not entry.applied:
             self._say("Not used: select a movie and apply its layout first")
             return False
-        if entry.is_pair:
-            self._say(
-                "Not used: neither the extraction page nor a recipe can take a movie pair yet"
-            )
+        times = self._typed_times(entry)
+        if len(times) > 1:
+            self._say(f"Not used: type the same frame time for both files of {entry.name}")
             return False
         geometry = entry.geometry
-        if geometry.frame_steps or geometry.donor_recipe or geometry.acceptor_recipe:
-            self._say(
-                "Not used: the extraction page cannot take frame steps or channel steps yet. "
-                "Save a recipe instead"
-            )
-            return False
         if geometry.channel_map is not None:
-            self._say(
-                f"Not used: choose {geometry.channel_map.name} in Registration on the "
-                "extraction page, or save a recipe"
-            )
-            return False
-        frame_time = self._typed_time(entry.donor)
-        self._use_movie(entry.donor.path, entry.layout.profile_texts(), frame_time)
+            try:
+                geometry.channel_map.check_unchanged()
+            except RequestRefused as exc:
+                self._say(f"Not used: {exc}")
+                return False
+        frame_time = next(iter(times), None)
+        acceptor = None if entry.acceptor is None else entry.acceptor.path
+        self._use_movie(entry.donor.path, geometry, frame_time, acceptor)
         with_time = "" if frame_time is None else f", with the frame time {frame_time:g} s"
         self._say(f"{entry.name} is in the extraction page{with_time}")
         return True

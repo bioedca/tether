@@ -9,9 +9,11 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
 * the line under the movie chooser says what the movie is: its file name, frames, frame
   size, bit depth and frame time, or why no reader opens it (#1947). The Import dock's
   **Use in extraction** fills the same chooser and the same layout rows of the form, so the
-  page holds one control for each setting. A frame time typed there for a movie whose file
-  records none comes with it: the line names it *from you*, and **Extract…** records it in
-  the new project as *from you, not verified* (#1944);
+  page holds one control for each setting. A movie pair, the geometry steps and the channel map
+  applied there come too: a line names the pair and the steps, **Extract…** and the queue use
+  them, and a preview, which cannot read them yet, is refused (#2761). A frame time typed
+  there for a movie whose file records none comes with it: the line names it *from you*, and
+  **Extract…** records it in the new project as *from you, not verified* (#1944);
 * **Preview** runs every stage of the headless stage preview
   ([`iter_extraction_stages`][tether.project.preview.iter_extraction_stages], #348) on a
   background worker. It reads the movie through the extraction reader, so any movie that
@@ -118,7 +120,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from os import PathLike
 from pathlib import Path
@@ -140,7 +142,7 @@ from tether.gui.registration_dialog import (
 from tether.services import preview as preview_service
 
 if TYPE_CHECKING:
-    from tether.gui.extraction_queue import ExtractionQueue, QueueWatch
+    from tether.gui.extraction_queue import ExtractionQueue, QueueRow, QueueWatch
     from tether.gui.movie_panel import MovieOverlay
     from tether.gui.tasks import BackgroundTask, CancelToken, JobLog, ProgressReport, TaskOutcome
     from tether.project.extract import ExtractionSummary, ExtractOptions
@@ -148,7 +150,7 @@ if TYPE_CHECKING:
     from tether.services import ExtractRequest, ExtractResult
     from tether.services.batch import BatchRequest
     from tether.services.extract import OverGateRefused, PublishResult
-    from tether.services.movie_import import MovieDescription
+    from tether.services.movie_import import GeometryChoice, MovieDescription
     from tether.services.movies import ProjectMovie
     from tether.services.preview import PreviewMovie
     from tether.services.profile import ExtractionProfile
@@ -196,6 +198,7 @@ __all__ = [
     "publish_text",
     "registration_text",
     "stage_text",
+    "steps_text",
     "swapped_halves_question",
     "swapped_remedy",
     "tag_lines",
@@ -577,14 +580,45 @@ _RECTANGLES_NAME = "the two rectangles name the channels"
 _RECTS = ("channel_layout_donor_rect", "channel_layout_acceptor_rect")
 
 
-def unused_options(layout: str) -> dict[str, str]:
+#: What each field of the geometry steps changes, as the page names it (#2761).
+_STEP_WORDS = {
+    "frame_steps": "whole frame",
+    "donor_recipe": "donor channel",
+    "acceptor_recipe": "acceptor channel",
+}
+_PAIR_UNUSED = "Not offered for a movie pair: each file is one whole channel."
+_PAIR_NO_TMAP = (
+    "a Deep-LASI .tmap splits one camera frame, so it is not for a movie pair. Choose a native "
+    "fit or a channel map file that was made from a pair of bead files"
+)
+#: Why no preview runs, and what the user can do in place of it (#2761).
+_NO_PREVIEW = (
+    "Preview and Review apertures cannot read a movie pair or geometry steps yet. Check the "
+    "channels on the frame view of the Import dock, then click Extract…, which reads them"
+)
+
+
+def steps_text(steps: Mapping[str, Any]) -> str:
+    """Return the geometry steps of a request in words, ``""`` for none (#2761).
+
+    ``steps`` holds the fields ``frame_steps``, ``donor_recipe`` and ``acceptor_recipe`` of an
+    ``extract`` or a ``batch`` request; other fields are not read.
+    """
+    return "; ".join(f"{words}: {steps[n]}" for n, words in _STEP_WORDS.items() if steps.get(n))
+
+
+def unused_options(layout: str, *, pair: bool = False) -> dict[str, str]:
     """Return the options the channel ``layout`` does not use, each with why (#1946).
 
+    A movie ``pair`` uses no option of the channels: each file is one whole channel (#2761).
     ``layout`` is the text of ``channel_layout``: empty for none, which is the side-by-side
     split ``donor_side`` names, or ``side-by-side``, ``top-bottom`` or ``rectangles``. A
     layout names its own donor, so ``donor_side`` is unused beside one; the donor half needs
     a half layout, and the two rectangles a rectangles layout. An unknown kind uses all.
     """
+    if pair:
+        names = [name for name, text in OPTION_TEXTS.items() if text.group == _CHANNELS]
+        return dict.fromkeys(names, _PAIR_UNUSED)
     if not layout:
         return {"channel_layout_donor": _NEEDS_LAYOUT, **dict.fromkeys(_RECTS, _RECTANGLES_ONLY)}
     if layout in ("side-by-side", "top-bottom"):
@@ -598,6 +632,8 @@ def unused_text(unused: Mapping[str, str]) -> str:
     """Return the line that names each option the layout does not use and why, or ``""``."""
     if not unused:
         return ""
+    if _PAIR_UNUSED in unused.values():
+        return _PAIR_UNUSED
     lines = [f"{OPTION_TEXTS[name].label}: {why}." for name, why in unused.items()]
     return "\n".join(["Not offered with this channel layout:", *lines])
 
@@ -744,11 +780,14 @@ def plan_text(
     options: ExtractOptions,
     *,
     into: str | None = None,
+    acceptor: str | None = None,
+    steps: Mapping[str, str] | None = None,
 ) -> str:
     """Return the one line that says what **Extract…** will make (#1950).
 
     ``into`` is the file name of the open project that the movie goes into (#352), or
-    ``None`` for a new project.
+    ``None`` for a new project. ``acceptor`` is the acceptor file of a movie pair, and
+    ``steps`` are the geometry steps, by the field of the request (#2761).
 
     ``movie`` and ``source_path`` are paths, ``source`` is one of [`REGISTRATION_SOURCES`][]
     and ``options`` are the options the run is given. The line names the movie, the channel
@@ -758,12 +797,15 @@ def plan_text(
     ignores both, so the line says so rather than name a layout the run does not use.
     """
     makes = "A new project from" if into is None else f"Into {into} from"
+    of = Path(movie).name if acceptor is None else f"{Path(movie).name} + {Path(acceptor).name}"
+    found = steps_text(steps or {})
+    after = f"; geometry steps ({found})" if found else ""
     if source == "native":
-        layout = _layout_words(options)
-        return f"{makes} {Path(movie).name}: {layout}; a native fit"
+        layout = _layout_words(options) if acceptor is None else "a movie pair"
+        return f"{makes} {of}: {layout}; a native fit{after}"
     name = Path(source_path).name if source_path else "not chosen"
     kind = "channel map" if source == "map-file" else ".tmap"
-    return f"{makes} {Path(movie).name}: the layout of the {kind} {name}"
+    return f"{makes} {of}: the layout of the {kind} {name}{after}"
 
 
 def _layout_words(options: ExtractOptions) -> str:
@@ -891,6 +933,50 @@ class _Inputs:
     profile: ExtractionProfile
     #: The open project that the movie goes into (#352), or ``None`` for a new project.
     into: Path | None = None
+    #: The acceptor file of a movie pair, whose donor file is ``movie`` (#2761).
+    acceptor: str | None = None
+    #: The geometry steps, by the field of the request.
+    steps: dict[str, str] = field(default_factory=dict)
+
+    def request_values(self) -> dict[str, Any]:
+        """Return the fields of the ``extract`` request that these inputs give."""
+        return {
+            "movie": self.movie,
+            "acceptor_movie": self.acceptor,
+            **self.steps,
+            **_source_kwargs(self),
+            **self.profile.extraction_values(),
+        }
+
+    def plan(self, *, into: str | None) -> str:
+        """Return the [`plan_text`][] of these inputs."""
+        return plan_text(
+            self.movie,
+            self.source,
+            self.source_path,
+            self.profile.extract_options(),
+            into=into,
+            acceptor=self.acceptor,
+            steps=self.steps,
+        )
+
+
+def _has_steps(inputs: _Inputs) -> bool:
+    """Return whether a run of ``inputs`` changes the frame or a channel by geometry steps.
+
+    The default frame steps of a channel map file count, unless the movie has its own (#1435).
+    """
+    from tether.services import RequestRefused
+    from tether.services.movie_import import read_channel_map
+
+    if any(text != "none" for text in inputs.steps.values()):
+        return True
+    if inputs.source != "map-file" or "frame_steps" in inputs.steps:
+        return False
+    try:
+        return bool(read_channel_map(str(inputs.source_path)).frame_steps)
+    except RequestRefused:  # the preview gives the reason
+        return False
 
 
 def stage_text(name: str, done: int, total: int) -> str:
@@ -920,13 +1006,18 @@ class ExtractionSection:
     write did not start. Without it the
     page makes new projects only. ``open_mapping`` opens the mapping
     page: with it, the dialog of an over-gate registration offers that page too (#917).
-    ``import_movies`` returns the movies of the Import dock, for the [`queue`][] (#645).
+    ``import_movies`` returns the movies of the Import dock, each with the acceptor file of a
+    pair or ``None``, for the [`queue`][] (#645).
     Create this on the main thread, after the ``QApplication``. The page is [`widget`][].
     """
 
     # The movie that **Use in extraction** gave with a frame time typed for it, and that
     # frame time (#1944); ``None`` when no frame time came with the movie.
     _given_frame_time: tuple[str, float] | None = None
+    # The donor and the acceptor file of the pair that the Import dock gave, and the map file
+    # that it gave, or ``None`` (#2761).
+    _pair: tuple[str, str] | None = None
+    _given_map: str | None = None
     # The mean intensity of the two halves of the preview on show (#1952), or ``None``.
     _half_means: tuple[float, float] | None = None
 
@@ -944,7 +1035,7 @@ class ExtractionSection:
         open_in_curate: Callable[[Path], object] | None = None,
         publish: Callable[..., BackgroundTask | None] | None = None,
         open_mapping: Callable[[], object] | None = None,
-        import_movies: Callable[[], Sequence[Path]] | None = None,
+        import_movies: Callable[[], Sequence[tuple[Path, Path | None]]] | None = None,
     ) -> None:
         from tether.gui.task_service import TaskService
 
@@ -983,6 +1074,8 @@ class ExtractionSection:
         self._result: ExtractResult | PublishResult | None = None
         self._overlay_views: tuple[str, ...] = ()
         self._inputs: dict[str, Any] = {}
+        # The geometry steps that the Import dock gave, by the field of the request (#2761).
+        self._steps: dict[str, str] = {}
         self._build()
         self._detail = detail
         if detail is not None:
@@ -1039,6 +1132,16 @@ class ExtractionSection:
         self._summary_label.setWordWrap(True)
         self._summary_label.setAccessibleName("Movie summary")
         movie_form.addRow(self._summary_label)
+        # The movie pair and the geometry steps of the Import dock, shown while there are any.
+        self._geometry_label = QtWidgets.QLabel()
+        self._geometry_label.setWordWrap(True)
+        self._geometry_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._geometry_label.setAccessibleName("Movie pair and geometry steps")
+        self._geometry_button = QtWidgets.QPushButton("Remove the pair and the steps")
+        self._geometry_button.clicked.connect(self.remove_geometry)
+        movie_form.addRow(self._geometry_label)
+        movie_form.addRow(self._geometry_button)
+        self._movie_form = movie_form
         self._summary_tasks = TaskService(poll_ms=_POLL_MS)
         # Typing waits for the text to settle before the movie is read.
         self._summary_timer = QtCore.QTimer(page)
@@ -1249,6 +1352,8 @@ class ExtractionSection:
             else:
                 widget.editingFinished.connect(self._apertures.inputs_changed)
         self._source_combo.currentIndexChanged.connect(self._apertures.inputs_changed)
+        self._movie_field.textChanged.connect(self._show_geometry)
+        self._show_geometry()
         self._show_stages(None)
 
     def _build_project_box(self) -> Any:
@@ -1491,22 +1596,25 @@ class ExtractionSection:
         At Simple, the [`BASIC_OPTIONS`][]; at Expert, every option. Neither offers an
         option that the channel layout does not use ([`unused_options`][]).
         """
-        unused = unused_options(self.form_texts()["channel_layout"])
+        layout = self.form_texts()["channel_layout"]
+        unused = unused_options(layout, pair=self.acceptor_movie() is not None)
         return [
             name
             for name in self._fields
             if (self._expert or name in BASIC_OPTIONS) and name not in unused
         ]
 
-    def option_texts(self) -> dict[str, str]:
+    def option_texts(self, *, pair: bool | None = None) -> dict[str, str]:
         """Return the text of each option as a preview and **Extract…** read it (#1946).
 
         The text of each form row ([`form_texts`][]), except that an option the channel
         layout does not use reads as its default, so a value left in a row the form no
-        longer offers cannot clash with the layout.
+        longer offers cannot clash with the layout. ``pair`` says whether the options are for a
+        movie pair, by default whether the page holds one (#2761).
         """
         texts = self.form_texts()
-        for name in unused_options(texts["channel_layout"]):
+        pair = self.acceptor_movie() is not None if pair is None else pair
+        for name in unused_options(texts["channel_layout"], pair=pair):
             texts[name] = self._defaults[name]
         return texts
 
@@ -1544,7 +1652,8 @@ class ExtractionSection:
             self._group_forms[group].setRowVisible(widget, name in shown)
         for group, box in self._group_boxes.items():
             box.setHidden(not any(OPTION_TEXTS[name].group == group for name in shown))
-        unused = unused_text(unused_options(self.form_texts()["channel_layout"]))
+        pair = self.acceptor_movie() is not None
+        unused = unused_text(unused_options(self.form_texts()["channel_layout"], pair=pair))
         self._unused_label.setText(unused)
         self._group_forms[_CHANNELS].setRowVisible(self._unused_label, bool(unused))
         hidden_changed = [name for name in changed if name not in BASIC_OPTIONS]
@@ -1804,6 +1913,70 @@ class ExtractionSection:
         self._movie_field.setText(str(path))
         self.refresh_summary()
 
+    def use_movie(
+        self,
+        path: str | PathLike[str],
+        geometry: GeometryChoice,
+        frame_time: float | None = None,
+        acceptor: str | PathLike[str] | None = None,
+    ) -> None:
+        """Take a movie of the Import dock with each choice applied to it (#2761).
+
+        ``acceptor`` is the acceptor file of a movie pair; the pair holds while the chooser
+        holds ``path``. The steps stay for the next movie, as the options do, until the dock
+        gives others or [`remove_geometry`][] drops them. A channel map goes to **Registration**
+        in place of the layout. Without one, **Registration** keeps what the user chose on this
+        page, and a map that the dock gave before goes.
+        """
+        self._pair = None if acceptor is None else (str(path), str(acceptor))
+        steps = {name: getattr(geometry, name) for name in _STEP_WORDS}
+        self._steps = {name: text for name, text in steps.items() if text}
+        self.set_movie(path, frame_time=frame_time)
+        channel_map = geometry.channel_map
+        if channel_map is not None:
+            ((kind, file),) = channel_map.fields().items()
+            self.set_registration("tmap" if kind == "tmap" else "map-file", file)
+        elif self._given_map is not None and self._source_field.text() == self._given_map:
+            self.set_registration("native")
+        self._given_map = None if channel_map is None else str(channel_map.path)
+        if acceptor is None:  # a pair leaves the rows of the channels as they are
+            for name, text in geometry.layout.profile_texts().items():
+                self.set_field(name, text if channel_map is None else "")
+        self._show_geometry()
+        self._apertures.inputs_changed()
+
+    def acceptor_movie(self) -> str | None:
+        """Return the acceptor file of the pair whose donor the chooser holds, or ``None``."""
+        pair = self._pair
+        return pair[1] if pair is not None and pair[0] == self._movie_field.text().strip() else None
+
+    def remove_geometry(self) -> None:
+        """Drop the movie pair and the geometry steps, as the button under the movie does."""
+        self._pair, self._steps = None, {}
+        self._show_geometry()
+        self._apertures.inputs_changed()
+
+    @property
+    def geometry_label(self) -> Any:
+        """The line that names the movie pair and the geometry steps; empty for none (#2761)."""
+        return self._geometry_label
+
+    def _show_geometry(self, *_args: object) -> None:
+        """Name the movie pair and the geometry steps under the movie, and offer its options."""
+        acceptor, steps = self.acceptor_movie(), steps_text(self._steps)
+        lines = []
+        if acceptor is not None:
+            lines.append(
+                "Movie pair: this movie is the donor file, and "
+                f"{Path(acceptor).name} is the acceptor file."
+            )
+        if steps:
+            lines.append(f"Geometry steps from the Import dock ({steps}).")
+        self._geometry_label.setText("\n".join(lines))
+        for row in (self._geometry_label, self._geometry_button):
+            self._movie_form.setRowVisible(row, bool(lines))
+        self._refresh_options()
+
     def show_movie_choice(self) -> None:
         """Scroll the page up, so the movie chooser and the project choice are in view (#665).
 
@@ -1970,13 +2143,16 @@ class ExtractionSection:
             for name, widget in self._fields.items()
         }
 
-    def _read_inputs(self, movie: str | None = None) -> _Inputs | None:
+    def _read_inputs(self, movie: str | None = None, *, pair: bool = False) -> _Inputs | None:
         """Return the checked inputs, or ``None`` after showing why they are refused.
 
-        ``movie`` stands for the movie of the form, for a run of other movies (#645).
+        ``movie`` stands for the movie of the form, for a run of other movies (#645), and
+        ``pair`` then says that each of them is a movie pair.
         """
         from tether.services import RequestError
 
+        acceptor = self.acceptor_movie() if movie is None else None
+        pair = pair or acceptor is not None
         movie = self._movie_field.text().strip() if movie is None else movie
         source = self._source_combo.currentData()
         source_path = self._source_field.text().strip() or None
@@ -1985,12 +2161,24 @@ class ExtractionSection:
                 raise RequestError("choose a movie first")
             if source != "native" and source_path is None:
                 raise RequestError(f"choose the {_SOURCE_LABELS[source]} first")
-            profile = preview_service.profile_from_texts(self.option_texts())
+            if pair and source == "tmap":
+                raise RequestError(_PAIR_NO_TMAP)
+            profile = preview_service.profile_from_texts(self.option_texts(pair=pair))
         except RequestError as exc:
             self._error_label.setText(f"Not started: {exc}")
             return None
         self._error_label.setText("")
-        return _Inputs(movie, source, source_path if source != "native" else None, profile)
+        source_path = source_path if source != "native" else None
+        steps = dict(self._steps)
+        return _Inputs(movie, source, source_path, profile, acceptor=acceptor, steps=steps)
+
+    def _read_preview_inputs(self) -> _Inputs | None:
+        """Return the inputs of a preview, or ``None`` after showing why they are refused."""
+        inputs = self._read_inputs()
+        if inputs is not None and (inputs.acceptor is not None or _has_steps(inputs)):
+            self._error_label.setText(f"Not started: {_NO_PREVIEW}")
+            return None
+        return inputs
 
     def review_inputs(self) -> tuple[str, ExtractOptions, dict[str, str | None]] | None:
         """Return the movie, the options and the registration source of the form, or ``None``.
@@ -1998,7 +2186,7 @@ class ExtractionSection:
         The inputs of the Apertures and background view (#922), checked as a preview checks
         them: ``None`` after the label beside the buttons says why they are refused.
         """
-        inputs = self._read_inputs()
+        inputs = self._read_preview_inputs()
         if inputs is None:
             return None
         return inputs.movie, inputs.profile.extract_options(), _source_kwargs(inputs)
@@ -2009,7 +2197,7 @@ class ExtractionSection:
         """Start the stage preview of the movie; return whether it started."""
         if self._refuse_while_busy("Preview"):
             return False
-        inputs = self._read_inputs()
+        inputs = self._read_preview_inputs()
         if inputs is None:
             # Refused before it started: the last preview describes other inputs.
             self._clear_preview()
@@ -2370,12 +2558,7 @@ class ExtractionSection:
         if project is None:
             return False
         request = ExtractRequest(
-            movie=inputs.movie,
-            output=str(output),
-            refuse_over_gate=True,
-            **_source_kwargs(inputs),
-            **inputs.profile.extraction_values(),
-            **project,
+            output=str(output), refuse_over_gate=True, **inputs.request_values(), **project
         )
         return self._run_extraction(inputs, request)
 
@@ -2404,12 +2587,7 @@ class ExtractionSection:
             return False
         inputs.into = into
         request = ExtractRequest(
-            movie=inputs.movie,
-            output=str(into),
-            refuse_over_gate=True,
-            **_source_kwargs(inputs),
-            **inputs.profile.extraction_values(),
-            **project,
+            output=str(into), refuse_over_gate=True, **inputs.request_values(), **project
         )
         return self._run_extraction(inputs, request)
 
@@ -2555,25 +2733,26 @@ class ExtractionSection:
         """Carry out the user's choice: run the changed request, or say why nothing ran."""
         self._over_gate_dialog = None
         answered = answered_request(request, choice, tmap)
-        if answered is None:
+        for_pair = choice is OverGateChoice.IMPORT_TMAP and inputs.acceptor is not None
+        if answered is None or for_pair:
             self._plan_label.setText("")
             text = aborted_text(inputs.movie, refused)
+            if for_pair:
+                text = f"Not extracted: {_PAIR_NO_TMAP}"
             self._extract_box.setHidden(False)
             self._result_label.setText(text)
             self._status(text)
             return
         if choice is OverGateChoice.IMPORT_TMAP:
             profile = without_layout(inputs.profile)
-            inputs = _Inputs(inputs.movie, "tmap", answered.tmap, profile, into=inputs.into)
+            inputs = replace(inputs, source="tmap", source_path=answered.tmap, profile=profile)
             if self._movie_field.text().strip() == inputs.movie:
                 # The page shows what the run applies, so a later preview does the same. A
                 # movie chosen while the refused run went keeps its own settings.
                 self.set_registration("tmap", answered.tmap)
                 self.set_field("channel_layout", "")
-            options = profile.extract_options()
             into = None if inputs.into is None else inputs.into.name
-            plan = plan_text(inputs.movie, "tmap", answered.tmap, options, into=into)
-            self._plan_label.setText(plan)
+            self._plan_label.setText(inputs.plan(into=into))
         self._run_extraction(inputs, answered)
 
     def _finish_extract(self, outcome: TaskOutcome) -> None:
@@ -2645,6 +2824,8 @@ class ExtractionSection:
                     map_file=map_file,
                     acceptor_half=mapped_acceptor_half(summary),
                     added=inputs.into is not None,
+                    pair=inputs.acceptor is not None,
+                    channel_steps=bool(inputs.steps.keys() - {"frame_steps"}),
                 )
                 sentence = f"{sentence}; {remedy}"
             self._show_donor_side(f"{_donor_side_prefix(level, summary)}{sentence}.", summary)
@@ -2744,22 +2925,25 @@ class ExtractionSection:
         inputs = self._read_inputs()
         if inputs is None:
             return None
-        options = inputs.profile.extract_options()
         into = self._open_path.name if self.adds_to_open_project and self._open_path else None
-        return plan_text(inputs.movie, inputs.source, inputs.source_path, options, into=into)
+        return inputs.plan(into=into)
 
     # --- the queue ------------------------------------------------------------------
 
-    def _queue_settings(self, movie: str) -> dict[str, Any] | None:
+    def _queue_settings(self, rows: Sequence[QueueRow]) -> dict[str, Any] | None:
         """Return the ``batch`` fields of the form, or ``None`` after saying why not (#645).
 
+        The geometry steps are for each movie of the queue, as the options are. Where each of
+        ``rows`` is a movie pair, the options of the channels are at their defaults (#2761).
         The condition and the frame time are those of each movie of the queue (#2644). Without
         a name in **Condition**, each movie keeps the condition of its file name. A frame time
         counts only if the user typed it on this page: the Import dock gives one for its own
         movie, and another movie of the queue can have another. The path of a map file or a
         ``.tmap`` is absolute, so that the kept queue finds it from any folder.
         """
-        inputs = self._read_inputs(movie)
+        pairs = all(row.acceptor is not None for row in rows)
+        mixed = not pairs and any(row.acceptor is not None for row in rows)
+        inputs = self._read_inputs(str(rows[0].movie), pair=pairs)
         if inputs is None:
             why = self._error_label.text().removeprefix("Not started: ")
         elif inputs.source != "native" and inputs.profile.channel_layout is not None:
@@ -2774,13 +2958,22 @@ class ExtractionSection:
                 why = str(exc)
             else:
                 maps = _source_kwargs(inputs).items()
+                given = inputs.profile.extraction_values()
+                if mixed and (given["channel_layout"], given["channel_layout_donor"]) in (
+                    ("side-by-side", None),
+                    ("side-by-side", "left"),
+                ):
+                    # The default split by its name: a pair takes no layout, and the movies of
+                    # one file get the same halves without it.
+                    given.update(channel_layout=None, channel_layout_donor=None)
                 return {
                     **{
                         name: None if path is None else os.path.abspath(path) for name, path in maps
                     },
                     "condition": self._condition_combo.currentText().strip() or None,
                     "frame_time": frame_time,
-                    **inputs.profile.extraction_values(),
+                    **inputs.steps,
+                    **given,
                 }
         self._status(f"Extraction queue not started: {why}")
         return None
@@ -2831,8 +3024,9 @@ class ExtractionSection:
         self._remember_condition(request.condition)
         stage = _Stage()
         watch.on_stage = partial(stage.report, None)
-        text = f"Extracting {len(request.movies)} movie(s)…"
-        label = f"Extraction queue of {len(request.movies)} movie(s)"
+        number = len(request.movies) + len(request.pairs) // 2
+        text = f"Extracting {number} movie(s)…"
+        label = f"Extraction queue of {number} movie(s)"
         finish = partial(self._finish_queue, done)
         if is_open:
             return self._write_through_window(
@@ -3060,6 +3254,8 @@ def swapped_remedy(
     map_file: str | None = None,
     acceptor_half: str | None = None,
     added: bool = False,
+    pair: bool = False,
+    channel_steps: bool = False,
 ) -> str:
     """Return how to correct swapped halves, in the names of the page's controls (#2503).
 
@@ -3070,10 +3266,18 @@ def swapped_remedy(
     ([`mapped_acceptor_half`][]), which is the donor half of a native fit; without it, the text
     says where to see it (#2650). ``added`` says that the movie is in the open project:
     **Curation → The halves are swapped…** then corrects it with its labels kept (#1953), and
-    the controls are for the next movie.
+    the controls are for the next movie. A movie ``pair`` exchanges its two files, and a movie
+    with ``channel_steps`` its halves with the steps of each, both in the Import dock (#2761).
     """
     layout = summary.channel_layout
-    if summary.registration_source != "native":
+    if pair or (channel_steps and summary.registration_source == "native"):
+        change = (
+            f"in the Import dock, select this {'pair' if pair else 'movie'}, click Swap donor "
+            "and acceptor, check the frame view, and click Apply and Use in extraction"
+        )
+        if pair:
+            return f"{change}. Then extract the pair again"
+    elif summary.registration_source != "native":
         wrong = "check the channel order of the .tmap"
         if map_file is not None:
             # A new fit alone leaves the old file in Map file. The Import dock has controls of

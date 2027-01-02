@@ -5,8 +5,9 @@
 [`ExtractionQueue`][] is a table with one row for each movie. **Start the queue** runs the rows
 through the ``batch`` service command ([`tether.services.batch.run`][]), the run of
 ``tether batch --into``: one movie after another, each on its own, so a movie that fails stops
-no other. The registration and the options are those of the extraction page, the same for each
-movie, and so are its condition and its frame time when the page has them (#2644). The project
+no other. The registration, the geometry steps and the options are those of the extraction page,
+the same for each movie, and so are its condition and its frame time when the page has them
+(#2644). A movie pair of the Import dock is one row, named by its two files (#2761). The project
 is the one the page puts a movie into: the open project, under the lock that the window holds on
 it, or one that the user names.
 
@@ -65,11 +66,11 @@ WAITING, RUNNING, DONE, FLAGGED, FAILED = "waiting", "running", "done", "flagged
 
 #: What the view is for, over its table.
 QUEUE_TEXT = (
-    "Extract many movies into one project, one after another, with the registration and the "
-    "options of this page. Check them on one movie with Preview first. Each movie gets the name "
-    "in Condition; if it is empty, each keeps the condition of its file name. A movie whose file "
-    "records no frame time gets the one that you typed. The queue skips a movie that the project "
-    "holds already. After the last movie, Tether corrects the project."
+    "Extract many movies into one project, one after another, with the registration, the "
+    "geometry steps and the options of this page. Check them on one movie with Preview first. "
+    "Each movie gets the name in Condition; if it is empty, each keeps the condition of its file "
+    "name. A movie whose file records no frame time gets the one that you typed. The queue skips "
+    "a movie that the project holds already. After the last movie, Tether corrects the project."
 )
 #: The empty state of the table.
 NO_MOVIES_TEXT = "No movie is in the queue. Add movies or a folder of movies."
@@ -101,7 +102,8 @@ class QueueRow:
     ``complete`` says that the queue can do no more for it, so **Start the queue** leaves it out.
     ``no_sidecar`` says that its project is not idealized, as the sidecar is not available.
     ``flag`` is what the user must look at in a movie that is in the project; it stays when a
-    later run skips the movie.
+    later run skips the movie. ``acceptor`` is the acceptor file of a movie pair, whose donor
+    file is ``movie`` (#2761).
     """
 
     movie: Path
@@ -111,6 +113,35 @@ class QueueRow:
     complete: bool = False
     flag: str = ""
     no_sidecar: bool = False
+    acceptor: Path | None = None
+
+    @property
+    def files(self) -> tuple[Path, ...]:
+        """The movie file, or the donor and the acceptor file of a pair."""
+        return (self.movie,) if self.acceptor is None else (self.movie, self.acceptor)
+
+
+def _request_inputs(rows: Sequence[QueueRow]) -> dict[str, tuple[str, ...]]:
+    """Return the ``movies`` and the ``pairs`` of a ``batch`` request for ``rows``."""
+    pairs = [row.files for row in rows if row.acceptor is not None]
+    return {
+        "movies": tuple(str(row.movie) for row in rows if row.acceptor is None),
+        "pairs": tuple(str(path) for files in pairs for path in files),
+    }
+
+
+def _pairs_refusal(request: BatchRequest) -> str:
+    """Return why the movie pairs of ``request`` cannot get its settings, or ``""`` (#2761)."""
+    if not request.pairs:
+        return ""
+    if request.tmap is not None:
+        return "a Deep-LASI .tmap splits one frame, so it is not for a movie pair"
+    if request.channel_layout is not None or request.donor_side != "left":
+        return (
+            "a channel layout and the right donor half are not for a movie pair. Put the pairs "
+            "in a queue of their own"
+        )
+    return ""
 
 
 def queue_path() -> Path:
@@ -134,7 +165,8 @@ def row_after(row: QueueRow, result: MovieResult) -> QueueRow:
         flags.append(_OVER_GATE)
     if result.donor_side_swapped and _SWAPPED not in row.flag:
         flags.append(_SWAPPED)
-    row = QueueRow(row.movie, molecules=molecules, flag=". ".join(flags))
+    flag = ". ".join(flags)
+    row = QueueRow(row.movie, molecules=molecules, flag=flag, acceptor=row.acceptor)
     if result.failures:
         failed = result.failures[0]
         stage, error = failed.stage, failed.window_error or failed.error
@@ -188,12 +220,17 @@ def end_text(rows: Sequence[QueueRow], project: Path, *, cancelled: bool) -> str
 def page_values_text(request: BatchRequest) -> str:
     """Return the line that names the page's values in ``request``, or ``""`` for none (#2644).
 
-    They are the channel map file, the condition and the frame time. A queue that goes on has
-    the values of its first run, and the page can show others by then.
+    They are the channel map file, the geometry steps, the condition and the frame time. A
+    queue that goes on has the values of its first run, and the page can show others by then.
     """
+    from tether.gui.extraction import steps_text
+
     values = []
     if request.map_path is not None:
         values.append(f"the channel map file {Path(request.map_path).name}")
+    steps = steps_text(vars(request))
+    if steps:
+        values.append(f"the geometry steps ({steps})")
     if request.condition is not None:
         values.append(f"the condition {request.condition}")
     if request.frame_time is not None:
@@ -281,13 +318,14 @@ def run_queue(
 class ExtractionQueue:
     """The view: the table of the movies, their run, its summary and the resume of a queue.
 
-    ``status`` shows one line in the window. ``settings(movie)`` returns the ``batch`` fields of
-    the registration, the options, the condition and the frame time of the page, or ``None``
-    after the page said why not;
+    ``status`` shows one line in the window. ``settings(rows)`` returns the ``batch`` fields of
+    the registration, the steps, the options, the condition and the frame time of the page, or
+    ``None`` after the page said why not;
     ``destination()`` returns the project for the movies, or ``None`` when the user names none.
     ``run(request, watch, done)`` starts the run, which tells ``watch`` its progress, and returns
     whether it started; ``done(outcome)`` then returns the line of its end. ``import_movies``
-    returns the movies of the Import dock; without it there is no **Add from Import**.
+    returns the movies of the Import dock, each with its acceptor file or ``None``; without it
+    there is no **Add from Import**.
     ``open_project`` opens the project when the queue has ended.
     """
 
@@ -295,10 +333,10 @@ class ExtractionQueue:
         self,
         *,
         status: Callable[[str], None],
-        settings: Callable[[str], dict[str, Any] | None],
+        settings: Callable[[Sequence[QueueRow]], dict[str, Any] | None],
         destination: Callable[[], Path | None],
         run: Callable[[BatchRequest, QueueWatch, Callable[[TaskOutcome], str]], bool],
-        import_movies: Callable[[], Sequence[Path]] | None = None,
+        import_movies: Callable[[], Sequence[tuple[Path, Path | None]]] | None = None,
         open_project: Callable[[Path], object] | None = None,
         folders: DialogFolders | None = None,
         window: Any = None,
@@ -466,8 +504,9 @@ class ExtractionQueue:
             if number < len(self._shown) and self._shown[number] == row:
                 continue
             count = "" if row.molecules is None else str(row.molecules)
-            tips = (str(row.movie), "", "", row.detail)
-            for column, text in enumerate((row.movie.name, row.state, count, row.detail)):
+            tips = ("\n".join(map(str, row.files)), "", "", row.detail)
+            name = " + ".join(path.name for path in row.files)
+            for column, text in enumerate((name, row.state, count, row.detail)):
                 item = QtWidgets.QTableWidgetItem(text)
                 item.setToolTip(tips[column])
                 table.setItem(number, column, item)
@@ -497,42 +536,58 @@ class ExtractionQueue:
             self._status(f"{what}: wait for the queue, or cancel it first")
         return self.running
 
-    def add(self, paths: Iterable[str | Path]) -> bool:
-        """Add movie files and the movies of folders; return whether they were added.
+    def add(
+        self, paths: Iterable[str | Path], pairs: Iterable[tuple[str | Path, str | Path]] = ()
+    ) -> bool:
+        """Add movie files, the movies of folders and movie pairs; return whether they were added.
 
-        A movie that is in the queue keeps its row. The rows are in the order of the run.
+        Each of ``pairs`` is a donor and an acceptor file (#2761). A movie that is in the queue
+        keeps its row. The rows are in the order of the run.
         """
-        from tether.services.batch import movie_files
+        from tether.services.batch import movie_inputs
 
         if self._refuse_while_running("Movies not added"):
             return False
         rows = {row.movie: row for row in self._rows}
         try:
-            found = movie_files([os.path.abspath(path) for path in paths])
+            found = movie_inputs([os.path.abspath(path) for path in paths])
             # A movie of the queue that is gone now stays on its row: only the run needs it.
-            gone = [movie for movie in rows if not movie.is_file()]
-            here = [movie for movie in rows if movie not in gone]
-            movies = movie_files([str(movie) for movie in (*here, *found)])
+            gone = [row for row in self._rows if not all(path.is_file() for path in row.files)]
+            new = [QueueRow(movie) for movie, _ in found]
+            new += [
+                QueueRow(Path(os.path.abspath(donor)), acceptor=Path(os.path.abspath(acceptor)))
+                for donor, acceptor in pairs
+            ]
+            known = {row.files for row in self._rows}
+            here = [row for row in self._rows if row not in gone]
+            inputs = _request_inputs([*here, *(row for row in new if row.files not in known)])
+            movies = movie_inputs(inputs["movies"], inputs["pairs"])
         except ServiceError as exc:
             self._status(f"Movies not added: {exc}")
             return False
-        self._rows = [rows.get(movie, QueueRow(movie)) for movie in (*movies, *gone)]
+        self._rows = [
+            rows.get(movie, QueueRow(movie, acceptor=acceptor)) for movie, acceptor in movies
+        ]
+        self._rows += gone
         self._keep()
         self._show()
         self._say_how_many()
         return True
 
     def add_from_import(self) -> bool:
-        """Add the movies of the Import dock, as **Add from Import** does.
+        """Add the movies and the movie pairs of the Import dock, as **Add from Import** does.
 
-        The layout applied to a movie there is not used: the options of this page are the same
-        for each movie of the queue. A movie pair is left out.
+        The layout and the steps applied to a movie there are not used: those of this page are
+        the same for each movie of the queue.
         """
         movies = [] if self._import_movies is None else self._import_movies()
         if not movies:
-            self._status("Movies not added: the Import dock has no single movie")
+            self._status("Movies not added: the Import dock has no movie")
             return False
-        return self.add(movies)
+        return self.add(
+            [movie for movie, acceptor in movies if acceptor is None],
+            [(movie, acceptor) for movie, acceptor in movies if acceptor is not None],
+        )
 
     def remove_selected(self) -> bool:
         """Remove the selected rows; a movie that is in the project stays there."""
@@ -587,16 +642,22 @@ class ExtractionQueue:
         if request is None:
             return False
         # A movie that is gone fails its own row, not the run.
-        gone = {row.movie for row in rows if not row.movie.is_file()}
+        gone = [row for row in rows if not all(path.is_file() for path in row.files)]
         self._replace(
-            QueueRow(movie, FAILED, "The movie file is not there") for movie in sorted(gone)
+            QueueRow(
+                row.movie,
+                FAILED,
+                "The movie file is not there" if row.acceptor is None else "A file is not there",
+                acceptor=row.acceptor,
+            )
+            for row in gone
         )
-        rows = [row for row in rows if row.movie not in gone]
+        rows = [row for row in rows if row not in gone]
         if not rows:
             self._status("Extraction queue not started: no movie file of the queue is there")
             self._show()
             return False
-        request = dataclasses.replace(request, movies=tuple(str(row.movie) for row in rows))
+        request = dataclasses.replace(request, **_request_inputs(rows))
         self._watch = QueueWatch(dataclasses.replace(row, state=WAITING) for row in rows)
         # Only a run that starts fixes the project: a refused one leaves the choice open.
         before, self._into = self._into, Path(str(request.into))
@@ -627,7 +688,7 @@ class ExtractionQueue:
             self._status("The extraction queue is not ready: add movies first")
             return None
         if self._saved is None:
-            values = self._settings(str(rows[0].movie))
+            values = self._settings(rows)
             if values is None:
                 return None
             into = self._into or self._destination()
@@ -636,10 +697,14 @@ class ExtractionQueue:
             request = BatchRequest(movies=(), into=str(into), **values)
         else:
             request = self._saved
+        request = dataclasses.replace(request, **_request_inputs(rows))
+        why = _pairs_refusal(request)
+        if why:
+            self._status(f"Extraction queue not started: {why}")
+            return None
         sidecar = located_sidecar()
         return dataclasses.replace(
             request,
-            movies=tuple(str(row.movie) for row in rows),
             policy=self._policy.currentData(),
             idealize=self._idealize.isChecked(),
             sidecar_python=None if sidecar is None else str(sidecar),
@@ -671,7 +736,7 @@ class ExtractionQueue:
         # The run ended inside this movie, or before it: it is not in the project.
         for movie, row in rows.items():
             if row.state == RUNNING:
-                rows[movie] = QueueRow(movie)
+                rows[movie] = QueueRow(movie, acceptor=row.acceptor)
         self._replace(rows.values())
         # Cut with movies in the project: the rest gets the same settings, whatever the page
         # shows by then. With no movie in, there is nothing that the rest must agree with.
@@ -725,14 +790,14 @@ class ExtractionQueue:
         """Keep the movies of a queue that has run and is not complete, or drop the file."""
         from tether.services.recipe import write_recipe
 
-        left = tuple(str(row.movie) for row in self._rows if not row.complete)
+        left = [row for row in self._rows if not row.complete]
         path = queue_path()
         try:
             if self._request is None or not left:
                 path.unlink(missing_ok=True)
                 return
             path.parent.mkdir(parents=True, exist_ok=True)
-            write_recipe(path, [dataclasses.replace(self._request, movies=left)])
+            write_recipe(path, [dataclasses.replace(self._request, **_request_inputs(left))])
         except OSError as exc:
             self._status(f"Extraction queue not kept for a restart: {exc}")
 
@@ -753,6 +818,7 @@ class ExtractionQueue:
             request = dataclasses.replace(
                 request,
                 movies=tuple(map(os.path.abspath, request.movies)),
+                pairs=tuple(map(os.path.abspath, request.pairs)),
                 into=os.path.abspath(request.into),
                 tmap=None if request.tmap is None else os.path.abspath(request.tmap),
                 map_path=None if request.map_path is None else os.path.abspath(request.map_path),
@@ -760,6 +826,12 @@ class ExtractionQueue:
             self._saved = self._request = request
             self._into = Path(str(request.into))
             self._rows = [QueueRow(Path(movie)) for movie in request.movies]
+            files = [Path(path) for path in request.pairs]
+            self._rows += [
+                QueueRow(donor, acceptor=acceptor)
+                for donor, acceptor in zip(files[::2], files[1::2], strict=False)
+            ]
+            self._rows.sort(key=lambda row: row.movie)  # the order of the run
             self._policy.setCurrentIndex(max(self._policy.findData(request.policy), 0))
             self._idealize.setChecked(request.idealize)
         self._show()
