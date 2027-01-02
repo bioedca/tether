@@ -631,6 +631,22 @@ def test_the_queue_takes_no_condition_and_no_frame_time_from_an_empty_page(
     assert (request.map_path, request.condition, request.frame_time) == (None, None, None)
 
 
+def test_the_queue_takes_no_frame_time_that_the_import_dock_gave_for_one_movie(
+    make_page, qtbot, tmp_path
+) -> None:
+    page = make_page()
+    movie = _movie_b(tmp_path)
+    page.queue.add([movie])
+    page.set_movie(movie, frame_time=0.1)
+    assert _request(page, tmp_path).frame_time is None  # before the page has read the movie
+    qtbot.waitUntil(lambda: page.frame_time_field.text() == "0.1", timeout=10_000)
+    assert _request(page, tmp_path).frame_time is None
+    page.set_frame_time("0.2")  # typed on the page, so it is for every movie of the queue
+    assert _request(page, tmp_path).frame_time == 0.2
+    page.set_movie(tmp_path / "other.tif", frame_time=0.1)
+    assert _request(page, tmp_path).frame_time is None
+
+
 def test_values_that_the_queue_cannot_use_are_refused_in_words_of_the_page(
     make_page, tmp_path
 ) -> None:

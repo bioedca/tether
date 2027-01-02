@@ -1916,8 +1916,11 @@ class ExtractionSection:
             self._error_label.setText(f"Not extracted: {exc}")
             return None
 
-    def _frame_time_value(self) -> float | None:
-        """Return the frame time that the user gave, or ``None``; `ValueError` says why not."""
+    def _frame_time_value(self, *, typed_only: bool = False) -> float | None:
+        """Return the frame time that the user gave, or ``None``; `ValueError` says why not.
+
+        ``typed_only`` leaves out the one that the Import dock gave with its movie.
+        """
         import math
 
         # The field counts only for the movie it was filled or typed for: one chosen since
@@ -1925,9 +1928,10 @@ class ExtractionSection:
         own = self._frame_time_movie == (self._movie_field.text().strip() or None)
         typed = own and self._frame_time_typed_by_user
         # A frame time typed in the Import dock counts before the movie's summary is read.
-        frame_time = None if typed else self.given_frame_time()
+        frame_time = None if typed or typed_only else self.given_frame_time()
         text = self._frame_time_field.text().strip()
-        if own and text and not self._frame_time_field.isReadOnly():
+        counts = typed if typed_only else own
+        if counts and text and not self._frame_time_field.isReadOnly():
             try:
                 frame_time = float(text)
             except ValueError:
@@ -2737,8 +2741,10 @@ class ExtractionSection:
         """Return the ``batch`` fields of the form, or ``None`` after saying why not (#645).
 
         The condition and the frame time are those of each movie of the queue (#2644). Without
-        a name in **Condition**, each movie keeps the condition of its file name. The path of a
-        map file or a ``.tmap`` is absolute, so that the kept queue finds it from any folder.
+        a name in **Condition**, each movie keeps the condition of its file name. A frame time
+        counts only if the user typed it on this page: the Import dock gives one for its own
+        movie, and another movie of the queue can have another. The path of a map file or a
+        ``.tmap`` is absolute, so that the kept queue finds it from any folder.
         """
         inputs = self._read_inputs(movie)
         if inputs is None:
@@ -2750,7 +2756,7 @@ class ExtractionSection:
             )
         else:
             try:
-                frame_time = self._frame_time_value()
+                frame_time = self._frame_time_value(typed_only=True)
             except ValueError as exc:
                 why = str(exc)
             else:

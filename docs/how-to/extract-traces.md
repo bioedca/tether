@@ -750,7 +750,8 @@ The queue also takes two values from the **Project** group of the page:
   have different conditions.
 - **Frame time (s)**: each movie whose file records no frame time gets the value that you typed.
   A movie whose file records one keeps it. You cannot type a value while the field shows the
-  frame time of the movie on the page. Choose a movie whose file records none first.
+  frame time that the file of the movie records. Choose a movie whose file records none first. A
+  value that came from the Import dock is for its own movie, so the queue does not use it.
 
 The queue skips a movie that the project holds already. That movie keeps its condition and its
 frame time. To extract such a movie again, use **Extract…**.
