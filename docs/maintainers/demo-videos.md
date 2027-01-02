@@ -130,6 +130,19 @@ The line `videos/sources/` of `exclude_docs` in `mkdocs.yml` keeps the sources o
 [Issue #1585](https://github.com/bioedca/tether/issues/1585) decides where the two final files of
 a video are. The first video gives the sizes for that decision.
 
+## The demo dataset
+
+`scripts/make_demo_dataset.py` makes the demo dataset. [Demo data](../reference/demo-data.md)
+describes the files and gives the command. Do not commit a movie. Only the manifest is in Git.
+
+To change the dataset:
+
+1. Change the values in the table `Values` at the top of the script.
+2. Make the files in a new folder.
+3. Copy `demo-data-manifest.json` from that folder to `docs/reference/`.
+4. Correct [Demo data](../reference/demo-data.md). Extract the movies again to get the number of
+   molecules that Tether finds.
+
 ## When a page changes
 
 1. Read the step list of each video of the page.
