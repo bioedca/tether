@@ -105,8 +105,10 @@ text. CC BY 4.0 asks for these three. The citation is the paper of the data: Wan
 | What it records | A complete screen. The command cuts the picture to the application window before it writes the file. | One output of a private Sway session, which has no other window. |
 | Permission | macOS asks a person one time to permit screen recording. It can ask again later. | No system question is known. The install needs the password of the maintainer. |
 
-On macOS, the menus of Tether are in the menu bar of the screen and not in the window. A step that
-shows a menu also records the part of the menu bar with the menus of Tether, and no more of it.
+On macOS, the menus of Tether are in the menu bar of the screen and not in the window. For a
+recording, Tether shows its menus and its file dialogs inside its window, as on Linux. So the
+picture never has a part of the menu bar, and the recording needs no Accessibility permission. The
+picture then differs from the window of a Mac user. The maintainer decided this with #1581.
 
 Two programs that are already on izel are not selected, and neither was tried. GPU Screen Recorder
 6.2.0 reads a real monitor through the kernel or asks the desktop portal. Its documentation reports
