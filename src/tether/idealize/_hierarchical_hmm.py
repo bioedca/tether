@@ -14,7 +14,7 @@ doi:10.1098/rspb.1989.0024).
 Written out, it is an HMM with four states (Fine, Singer and Tishby 1998,
 doi:10.1023/A:1007469218079) whose matrix has a special form, so the exact sums of an ordinary
 HMM apply. The fit is variational Bayes, with a lower bound that is true for each iteration. The
-loop is Tether's own because tMAVEN's has nine faults; the ADR of #2722 lists them.
+loop is Tether's own because tMAVEN's has nine faults; #2722 lists them.
 
 The module imports only the standard library, NumPy, SciPy and Numba, so that the sidecar
 interpreter can run it. Its settings are arguments with no defaults.
