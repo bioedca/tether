@@ -17,6 +17,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.analysis_section
 
+::: tether.gui.analysis_set_editor
+
 ::: tether.gui.app
 
 ::: tether.gui.apertures

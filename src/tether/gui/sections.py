@@ -140,13 +140,15 @@ class DockArea(StrEnum):
 class DockSpec:
     """One dock of a section: its id, its title, its [`DockArea`][] and its factory.
 
-    ``factory`` receives the [`SectionHostLike`][] and returns the widget of the dock.
+    ``factory`` receives the [`SectionHostLike`][] and returns the widget of the dock. With
+    ``starts_open=False`` the default layout has the dock closed, and the user opens it (#935).
     """
 
     id: str
     title: str
     area: DockArea
     factory: Callable[[SectionHostLike], object]
+    starts_open: bool = True
 
     def __post_init__(self) -> None:
         _check_id(self.id, "dock id")
@@ -155,6 +157,8 @@ class DockSpec:
             raise ValueError(f"dock {self.id!r}: area must be a DockArea, got {self.area!r}")
         if not callable(self.factory):
             raise ValueError(f"dock {self.id!r}: factory must be callable")
+        if not isinstance(self.starts_open, bool):
+            raise ValueError(f"dock {self.id!r}: starts_open must be a bool")
 
 
 @dataclass(frozen=True, kw_only=True)

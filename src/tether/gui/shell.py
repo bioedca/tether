@@ -1321,6 +1321,10 @@ class TetherShell:
             # The molecules behind a part of a plot, and the way back (#662).
             open_molecule=lambda molecule_id: self.open_molecule(molecule_id),
             back_to_plot=lambda: self.set_section(ANALYZE_SECTION),
+            # The result snapshot that the export of a frozen version stores (#935).
+            write_unavailable=lambda: self._correction_write_unavailable(),
+            run_write=lambda *args, **kwargs: self.run_correction_write(*args, **kwargs),
+            curator=lambda: self.curator_name,
         )
         # The static overlap-view seam: molecule_key -> patch + NN distance. None (no
         # project) leaves the dock unbuilt; make_store_overlap(project) wires the real
@@ -1394,6 +1398,10 @@ class TetherShell:
         self._correction_failure: Any | None = None
         # The Factor review dock of Curate and correct (#930), built with the sections.
         self._factor_review: Any | None = None
+        # The pages in the docks of Analyze (#935): each reads the project again, with its
+        # ``refresh``, when the readiness is read again, and turns its controls off and on, with
+        # its ``sync_controls``, when a task starts or ends.
+        self._analysis_pages: list[Any] = []
         self._failure_declined: tuple[Path, str] | None = None
         self._manual_factor_dialog: Any | None = None
         # A fit abandoned by shell close remains a writer until its Future settles.
@@ -1785,6 +1793,8 @@ class TetherShell:
         # The docks the stored layout names as hidden only by their section; a dock built
         # after the restore reads it too (#628).
         self._stored_section_hidden: set[str] = set()
+        # The docks that the default layout has closed (#935), by object name.
+        self._docks_that_start_closed: set[str] = set()
         # Every dock the restored layout places, so a launch that never builds one keeps
         # it in the layout it stores (#1933).
         self._stored_docks: set[str] = set()
@@ -1823,7 +1833,7 @@ class TetherShell:
             for dock in spec.docks:
                 content = QtWidgets.QWidget() if later else dock.factory(self)
                 dock_widgets[spec.id, dock.id] = self._attach_section_dock(
-                    spec.id, dock.title, content, dock.area
+                    spec.id, dock.title, content, dock.area, starts_open=dock.starts_open
                 )
         self._window.setCentralWidget(self._section_stack)
         # The section bar (#897): the sections for the mouse, then the guided next step.
@@ -2433,6 +2443,9 @@ class TetherShell:
         tasks = getattr(self, "_tasks", None)
         if self._factor_review is not None and (tasks is None or not tasks.busy):
             self._factor_review.refresh()
+        if tasks is None or not tasks.busy:
+            for page in self._analysis_pages:
+                page.refresh()
         self._sync_review_page()
         for gate in self._requirement_gates:
             gate.update(self._readiness)
@@ -2570,12 +2583,19 @@ class TetherShell:
         self._fit_again(CURATE_SECTION)
 
     def _attach_section_dock(
-        self, section_id: str, title: str, widget: Any, area: DockArea
+        self,
+        section_id: str,
+        title: str,
+        widget: Any,
+        area: DockArea,
+        *,
+        starts_open: bool = True,
     ) -> QtWidgets.QDockWidget:
         """Dock ``widget`` into the window as a dock of ``section_id``.
 
         The dock shows at once when ``section_id`` is current; otherwise it stays hidden
-        until that section shows.
+        until that section shows. One that does not start open stays closed until the user
+        opens it, or until a stored layout has it open (#935).
         """
         from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -2595,10 +2615,10 @@ class TetherShell:
         restored = self._window.restoreDockWidget(dock_widget)
         if not restored:
             self._window.addDockWidget(default_area, dock_widget)
-        shown = (
-            not restored
-            or dock_widget.objectName() in self._stored_section_hidden
-            or not dock_widget.isHidden()
+        if not starts_open:
+            self._docks_that_start_closed.add(dock_widget.objectName())
+        shown = dock_widget.objectName() in self._stored_section_hidden or (
+            not dock_widget.isHidden() if restored else starts_open
         )
         self._section_docks[section_id].append(dock_widget)
         if section_id == self._section:
@@ -2651,9 +2671,9 @@ class TetherShell:
 
         Each section also declares its menus (#342): Import and Calibration (#353) in
         Prepare; Curation and Process (#1932) in Curate and correct; Idealize in Analyze
-        (#1978), for the plots that read a fit. Its plots are chosen on its page, the plot
-        builder (#374). Only Curate and correct declares the curation keymap scope, so the
-        curation keys act only there.
+        (#1978), for the plots that read a fit, and Panels (#935), which opens its docks. Its
+        plots are chosen on its page, the plot builder (#374). Only Curate and correct
+        declares the curation keymap scope, so the curation keys act only there.
         """
         browser_panel = self._browser_panel
         return SectionRegistry(
@@ -2733,11 +2753,25 @@ class TetherShell:
                     order=3,
                     central=lambda _host: self._analysis_section.widget,
                     writes_project=True,
+                    docks=(
+                        DockSpec(
+                            id="analysis-set",
+                            title="Analysis set",
+                            area=DockArea.LEFT,
+                            factory=lambda _host: self._build_analysis_set_editor(),
+                            starts_open=False,
+                        ),
+                    ),
                     menus=(
                         MenuSpec(
                             id="idealize",
                             title="I&dealize",
                             populate=lambda _host, menu: self._populate_analyze_idealize_menu(menu),
+                        ),
+                        MenuSpec(
+                            id="panels",
+                            title="&Panels",
+                            populate=lambda _host, menu: self._populate_panels_menu(menu),
                         ),
                     ),
                 ),
@@ -3629,6 +3663,41 @@ class TetherShell:
         self._act_analyze_idealize = menu.addAction("Idealize &project…")
         self._act_analyze_idealize.triggered.connect(self.show_idealize_dialog)
         self.require(self._act_analyze_idealize, "traces")
+
+    def _populate_panels_menu(self, menu: Any) -> None:
+        """Analyze's Panels menu (#935): one entry for each dock of the section.
+
+        Each dock starts closed, so that the plot has the whole page. An entry opens its dock
+        beside or below the plot, in front of the docks that share its place.
+        """
+        for dock_widget in self._section_docks[ANALYZE_SECTION]:
+            action = menu.addAction(dock_widget.windowTitle())
+            name = dock_widget.objectName()
+            action.triggered.connect(lambda _checked=False, name=name: self.show_panel(name))
+            self.require(action, PROJECT_OPEN)
+
+    def show_panel(self, name: str) -> None:
+        """Show the dock of Analyze with the object name ``name``, with the keyboard in it (#935).
+
+        It gets the width that it had before, or the width that its controls need. Raise
+        `KeyError` when Analyze has no such dock.
+        """
+        from pyqtgraph.Qt import QtCore
+
+        docks = {dock.objectName(): dock for dock in self._section_docks[ANALYZE_SECTION]}
+        dock_widget = docks[name]
+        self.set_section(ANALYZE_SECTION)
+        if dock_widget.isHidden():
+            self._keep_dock_sizes()
+            dock_widget.show()
+            area = self._window.dockWidgetArea(dock_widget)
+            if area in self._side_areas().values():
+                widths = self._section_widths.setdefault(ANALYZE_SECTION, {})
+                widths.setdefault(area, self._dock_width_need(dock_widget))
+            self._fit_again(ANALYZE_SECTION)
+        dock_widget.raise_()
+        dock_widget.activateWindow()  # a floating dock is a window of its own
+        dock_widget.widget().setFocus(QtCore.Qt.FocusReason.ShortcutFocusReason)
 
     @property
     def idealize_project_action(self) -> Any:
@@ -7671,7 +7740,7 @@ class TetherShell:
         self._section_heights = {}
         self._fitted_sections = set()
         self._stored_sections = set()
-        self._enforce_sections(shown_by_section=every_dock)
+        self._enforce_sections(shown_by_section=every_dock - self._docks_that_start_closed)
         # The size last: the docks hidden above, all of them with no project open (#1931),
         # must not hold the window larger than a first start shows it.
         self._window.layout().activate()
@@ -8172,6 +8241,8 @@ class TetherShell:
         for gate in (self._calibration_changed_gate, self._calculate_again_gate):
             if gate is not None:
                 gate.recheck()
+        for page in self._analysis_pages:
+            page.sync_controls()
         self._sync_ranker_controls()
         self._sync_compute_now()
         self._sync_extraction_project()
@@ -10754,6 +10825,7 @@ class TetherShell:
         done: Callable[[Any], None] | None = None,
         *,
         background: bool = True,
+        failed: Callable[[str], None] | None = None,
     ) -> bool:
         """Run one correction write of the Factor review dock; return whether it started.
 
@@ -10764,6 +10836,8 @@ class TetherShell:
         ``background=False`` it runs now, for a small write in place. ``done(result)`` runs
         after a write that succeeded. A refusal before the write, or a failed write, is a
         status message; the dock and the banner read the project again either way (#930).
+        ``failed(text)`` also gets the message of a write that failed. Analyze stores its
+        analysis sets and its result snapshots this way too (#935).
         """
         from tether.gui.corrected_review import refusal_words
         from tether.gui.messages import Level
@@ -10798,6 +10872,8 @@ class TetherShell:
                 self._factor_review.refresh()
             if error is None and done is not None:
                 done(result)
+            elif error is not None and failed is not None:
+                failed(refusal_words(str(error)))
 
         if not background:
             try:
@@ -10939,6 +11015,29 @@ class TetherShell:
         registry, the layer list and the preview.
         """
         return self._analysis_section
+
+    def _build_analysis_set_editor(self) -> Any:
+        """Analyze's Analysis set dock (#935): the members, the groups and the versions of a set."""
+        from tether.gui.analysis_set_editor import AnalysisSetEditor
+
+        editor = AnalysisSetEditor(
+            project_path=lambda: self._project_path,
+            read=self._read_when_free,
+            write_unavailable=self._correction_write_unavailable,
+            run_write=self.run_correction_write,
+            curator=lambda: self.curator_name,
+            add_layers=self._analysis_section.add_layers,
+            go_to_corrections=self._go_to_corrections_of,
+        )
+        editor.gate_controls(self.require)
+        self._analysis_pages.append(editor)
+        self._analysis_section.connect_analysis_set(lambda: self.show_panel("analyze-analysis-set"))
+        return editor.widget
+
+    def _go_to_corrections_of(self, path: Path | None) -> None:
+        """Go to the corrections of the open project, or open the one at ``path`` first (#935)."""
+        if path is None or self.load_project(path) is not None:  # else the status bar says why
+            self.go_to_corrections()
 
     def _queue_analysis_refresh(self) -> None:
         """Draw the Analyze plot again once a burst of curation writes ends.

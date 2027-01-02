@@ -170,8 +170,8 @@ def test_the_dock_menu_offers_only_the_current_sections_docks(shell, tmp_path) -
     assert shell.load_project(project.path) is not None
     shell.set_section("analyze")
     # In Analyze, the dock menu cannot bring the Browser or the Overlap dock over the page.
-    # Analyze has no dock of its own: its plots are its page (#374).
-    assert _dock_menu_titles(shell) == []
+    # Its plots are its page (#374), and its own dock starts closed (#935).
+    assert _dock_menu_titles(shell) == ["Analysis set"]
     assert not shell.browser_dock.toggleViewAction().isVisible()
     shell.set_section("curate")
     assert sorted(_dock_menu_titles(shell)) == [
@@ -211,9 +211,9 @@ def test_lazy_docks_attach_to_their_section(shell, tmp_path) -> None:
     assert ranker in shell.section_docks("curate")
     assert not ranker.isHidden()
 
-    # Analyze holds no dock (its plots are its page, #374), so the Curate docks hide there.
+    # The Curate docks hide in Analyze, whose own dock starts closed (#935).
     shell.set_section("analyze")
-    assert shell.section_docks("analyze") == []
+    assert [d.isHidden() for d in shell.section_docks("analyze")] == [True]
     assert overlap.isHidden()
     assert ranker.isHidden()
     assert shell.browser_dock.isHidden()
@@ -227,7 +227,7 @@ def test_lazy_docks_attach_to_their_section(shell, tmp_path) -> None:
     assert shell.close_project()
     assert shell.section == "curate"
     assert shell.start_page_visible
-    assert shell.section_docks("analyze") == []
+    assert _names(shell.section_docks("analyze")) == ["analyze-analysis-set"]
     assert shell.section_docks("curate")[:2] == [shell.browser_dock, shell.factor_review_dock]
     assert _names(shell.section_docks("curate"))[2:] == ["curate-corrected-review"]
 

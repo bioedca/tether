@@ -3216,7 +3216,7 @@ def test_idealize_now_opens_curates_dialog_and_the_plot_is_drawn_when_the_fit_en
     dialog = shell.idealize_dialog
     assert dialog is not None and dialog.dialog.isVisible()
     # The menu's action, in Curate and correct as here, shows this very dialog while it fits.
-    (menu,) = shell.section_menus("analyze")
+    menu, _panels = shell.section_menus("analyze")
     here = menu.actions()[0]
     fit_sidecar.gate = threading.Event()
     try:
@@ -3345,7 +3345,7 @@ def test_the_plot_reads_the_new_model_only_when_it_asked_for_the_fit(
     if opened_from == "curate":
         shell.idealize_project_action.trigger()  # a new dialog, opened from the menu
     elif opened_from == "analyze":
-        (menu,) = shell.section_menus("analyze")
+        menu, _panels = shell.section_menus("analyze")
         menu.actions()[0].trigger()
     shell.idealize_dialog.set_choice(fits._fit(method="ebhmm"))
     shell.idealize_dialog.ok_button.click()

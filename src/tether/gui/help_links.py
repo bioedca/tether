@@ -140,6 +140,7 @@ _DOCKS = (
     ("curate-similar-traces", "Similar traces", _CURATE, "find-the-traces-like-the-selected-one"),
     ("curate-overlap", "Overlap", _CURATE, "go-from-a-trace-to-its-spot"),
     ("curate-movie", "Movie", _CURATE, "move-through-the-trace-and-the-movie-together"),
+    ("analyze-analysis-set", "Analysis set", "docs/how-to/analyze.md", "analysis-sets"),
     (
         "messages",
         "Messages",

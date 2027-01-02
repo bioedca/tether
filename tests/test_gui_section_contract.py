@@ -33,8 +33,13 @@ def _assert_showing(shell, section_id: str) -> None:
     assert shell.section == section_id
     assert shell.section_stack.currentWidget() is shell.section_page(section_id)
     assert shell.section_actions[section_id].isChecked()
+    closed = {  # until the user opens them (#935)
+        _dock_name(section_id, d.title)
+        for d in shell.sections.get(section_id).docks
+        if not d.starts_open
+    }
     for dock in shell.section_docks(section_id):
-        assert not dock.isHidden(), dock.objectName()
+        assert dock.isHidden() == (dock.objectName() in closed), dock.objectName()
         assert dock.toggleViewAction().isVisible(), dock.objectName()
 
 
