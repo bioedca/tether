@@ -31,10 +31,12 @@ from tether.project import approvals  # noqa: E402
 from tether.project import correction_states as cs  # noqa: E402
 from tether.project import correction_versions as cv  # noqa: E402
 from tether.project import leakage_factors as lf  # noqa: E402
+from tether.project.conditions import ConditionKey, rekey_condition  # noqa: E402
 from tether.project.core import Project  # noqa: E402
 from tether.project.correct import (  # noqa: E402
     METHOD_APPARENT_TOGGLE,
     METHOD_CORRECTED,
+    METHOD_MANUAL,
     compute_corrected_fret,
 )
 from tether.project.gamma import compute_gamma  # noqa: E402
@@ -334,6 +336,57 @@ def test_apparent_e_by_choice_repairs_its_own_condition_only(tmp_path) -> None:
     _override(project, "c")
     assert main(["run", str(path), "--resume"]) == 0
     assert _methods(project)[2:4] == [METHOD_APPARENT_TOGGLE] * 2
+
+
+def test_apparent_e_is_refused_while_the_condition_has_a_factor_by_hand(
+    tmp_path, capsys, project
+) -> None:
+    """``correct run`` is refused there too: both would lose the source of the factor."""
+
+    def corrections() -> tuple[list[bytes], str]:
+        with h5py.File(project, "r") as f:
+            table, stamp = f["molecules"]["table"][()], f["settings"]["correction"].attrs
+            return table["correction_method"].tolist(), str(dict(stamp))
+
+    compute_corrected_fret(project, gamma_override=1.7, condition_id=B)
+    assert set(_methods(project)[10:]) == {METHOD_MANUAL}
+    before = corrections()
+    path = _write(tmp_path, _recipe(_bleedthrough(_few("apparent"), condition=B)))
+    assert main(["run", str(path)]) == 1
+    assert f"10 molecule(s) of '{B}' carry a manual α or γ" in capsys.readouterr().out
+    assert corrections() == before
+
+
+@pytest.mark.parametrize("change", ["merge", "re-key back", "new molecules"])
+def test_an_estimate_of_other_molecules_is_not_confirmed(tmp_path, capsys, project, change) -> None:
+    key = ConditionKey("c")
+    with h5py.File(project, "r+") as f:
+        table = f["molecules"]["table"][()]
+        table["condition_id"][9:] = key.condition_id()
+        if change == "new molecules":  # the pass reads one molecule less
+            table["frame_range"][19] = (0, 0)
+        f["molecules"]["table"][:] = table
+    compute_leakage_alpha(project)
+    if change == "merge":
+        rekey_condition(project, A, key, confirm=True)
+    elif change == "re-key back":
+        other = ConditionKey("d")
+        rekey_condition(project, key.condition_id(), other)
+        rekey_condition(project, other.condition_id(), key)
+    else:
+        with h5py.File(project, "r+") as f:
+            table = f["molecules"]["table"][()]
+            table["frame_range"][19] = table["frame_range"][18]
+            f["molecules"]["table"][:] = table
+    step = _bleedthrough(_alpha(), condition=key.condition_id())
+    path = _write(tmp_path, _recipe(step))
+    assert main(["run", str(path)]) == EXIT_APPROVAL_NEEDED
+    assert "its molecules changed after the leakage pass" in capsys.readouterr().err
+    assert _approved(project) == []
+
+    compute_leakage_alpha(project)
+    assert main(["run", str(path), "--resume"]) == 0
+    assert _approved(project) == [("alpha.confirm", key.condition_id(), "policy")]
 
 
 # --- the recipe check -------------------------------------------------------------------------

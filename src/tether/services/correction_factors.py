@@ -301,12 +301,13 @@ def _write(
 # --- a recipe step ------------------------------------------------------------------------------
 
 
-def _by_rule(policy: Policy, condition: ConditionFactor) -> DecidedFactor | str:
+def _by_rule(path: Path, policy: Policy, condition: ConditionFactor) -> DecidedFactor | str:
     """Return the factor that ``policy`` approves for ``condition``, or why it approves none."""
     from tether.project.leakage_factors import (  # noqa: PLC0415
         SOURCE_ESTIMATED,
         SOURCE_MANUAL,
         confirm_problem,
+        estimate_is_outdated,
     )
     from tether.services.correction_evidence import DecidedFactor  # noqa: PLC0415
 
@@ -317,6 +318,8 @@ def _by_rule(policy: Policy, condition: ConditionFactor) -> DecidedFactor | str:
         needed, found = policy.values["min_qualifying_traces"], condition.n_qualifying or 0
         if condition.estimate is None:
             return "the project holds no estimate of α for it"
+        if estimate_is_outdated(path, condition.condition_id):
+            return "its molecules changed after the leakage pass, so run that pass again"
         if found < needed:
             return f"its α was estimated from {found} molecule(s), and the rule needs {needed}"
         alpha, source = condition.estimate, SOURCE_ESTIMATED
@@ -339,8 +342,9 @@ def confirm_by_policy(
     the molecules, in their order. A condition whose factor is confirmed already is kept, and a
     *confirm bleedthrough factor* event that an earlier attempt failed to send is sent. For each
     other one the ``alpha.confirm`` policy decides (ADR-0102 §3): ``estimate`` confirms the
-    stored estimate of the leakage pass, and ``value`` the α that the policy gives. No estimator
-    runs. The approval names the policy text, the recipe and a new bleedthrough report.
+    stored estimate of the leakage pass, unless the molecules of the condition changed after the
+    pass, and ``value`` the α that the policy gives. No estimator runs. The approval names the
+    policy text, the recipe and a new bleedthrough report.
 
     When the rule does not approve, ``stop`` stops the run, ``fail`` goes on with the other
     conditions and then fails the step, and ``apparent`` keeps the condition in apparent E
@@ -423,7 +427,7 @@ def _confirm_each(
         subject = approval_subject(condition.condition_id)
         if policy is None:
             raise stop(subject)
-        decided = _by_rule(policy, condition)
+        decided = _by_rule(held.path, policy, condition)
         if not isinstance(decided, str):
             evidence = _new_report(held.path, BLEEDTHROUGH, decided)
             written.append(evidence)

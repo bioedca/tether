@@ -323,6 +323,40 @@ def current_leakage_factors(path: str | Path) -> dict[str, LeakageFactor]:
     return latest
 
 
+def estimate_is_outdated(path: str | Path, condition_id: str) -> bool:
+    """Return whether the molecules of ``condition_id`` changed after the leakage pass (a read).
+
+    The stored estimate of a condition is the one of the molecules that the pass read. A merge
+    or a re-key into the condition after the pass, or a count of molecules with frames that the
+    pass did not see, makes it an estimate of other molecules. ``False`` with no stored
+    estimate of the condition.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+    from tether.project._condition_scope import condition_ids, read_conditions  # noqa: PLC0415
+    from tether.project.conditions import read_condition_audit  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        stamp = f[_SETTINGS].get("leakage")
+        entries = {str(c["condition_id"]): c for c in read_conditions(stamp) or []}
+        if condition_id not in entries:
+            return False
+        estimated = datetime.fromisoformat(_text(stamp.attrs["created_utc"]))
+        table = f["molecules"][TABLE][()]
+    ids = condition_ids(table)
+    framed = [int(end) > int(start) for start, end in table["frame_range"]]
+    if sum(c == condition_id for c, ok in zip(ids, framed, strict=True) if ok) != int(
+        entries[condition_id]["n_molecules"]  # type: ignore[call-overload]
+    ):
+        return True
+    return any(
+        _text(event["to_condition_id"]) == condition_id
+        and datetime.fromisoformat(_text(event["timestamp"])) >= estimated
+        for event in read_condition_audit(path)
+    )
+
+
 def leakage_factor(path: str | Path, condition_id: str) -> LeakageFactor | None:
     """Return the latest version of the factor of ``condition_id``, or ``None`` (a read)."""
     return current_leakage_factors(path).get(condition_id)

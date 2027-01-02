@@ -1066,7 +1066,10 @@ def keep_condition_apparent(
     another condition changes. A condition that is there already is left as it is. A later
     correction pass over the project ends the choice, as it ends the choice for the project.
 
-    ``project`` holds the single-writer lock, to which the publish is bound.
+    ``project`` holds the single-writer lock, to which the publish is bound. Raises
+    ``ValueError``, with nothing written, while a molecule of the condition carries a manual α
+    or γ: the record of where the value comes from would be lost, and a later pass would take
+    the value for an estimate. ``correct run`` is refused there for the same reason.
     """
     import h5py  # noqa: PLC0415
 
@@ -1087,6 +1090,14 @@ def keep_condition_apparent(
         changed = [i for i in rows if _text(table["correction_method"][i]) != choice]
         if not changed:
             return 0
+        n_manual = sum(
+            _text(table["correction_method"][i]) == correct.METHOD_MANUAL for i in changed
+        )
+        if n_manual:
+            raise ValueError(
+                f"{n_manual} molecule(s) of {condition_id!r} carry a manual α or γ, and apparent "
+                "E by choice would lose the record of where it comes from"
+            )
         for i in changed:
             table["correction_method"][i] = choice
             table["correction_confidence"][i] = 0.0

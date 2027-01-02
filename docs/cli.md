@@ -1880,7 +1880,8 @@ The step takes no other field, because the policy gives the factor:
 ```
 
 - The rule `estimate` confirms the α that the leakage pass of the project estimated, when at least
-  `min_qualifying_traces` molecules qualify. Tether estimates nothing again.
+  `min_qualifying_traces` molecules qualify. Tether estimates nothing again. The rule does not
+  approve when the molecules of the condition changed after that pass, for example after a merge.
 - The rule `value` confirms the given `alpha` with the given `source`. In a project with more than
   one condition, the step must name its `condition`.
 
@@ -1888,6 +1889,8 @@ When the rule does not approve, `otherwise` decides. `stop` stops the run with e
 `fail` goes on with the other conditions, and then the step fails. `apparent` keeps the molecules
 of that condition at apparent E, and the output says so. No factor of that condition is then
 confirmed, so Tether makes no correction version of the project.
+The step fails instead when molecules of the condition carry a manual α or γ, for example from
+`tether correct override`. Confirm the α of that condition yourself.
 
 With no policy, the run prints a `tether correct bleedthrough` command in place of `tether approve`.
 It confirms the estimate that the report shows. An approval alone confirms no α, so the run stops
