@@ -461,9 +461,15 @@ class TiffPageSource:
                 f"{self._path}: this file is itself a converted copy of {made.original_name}, "
                 "changed by another program; convert the original"
             )
-        if len(tif.series) != 1:
+        try:
+            n_series = len(tif.series)
+        except RuntimeError as exc:  # a page lists other pieces than the first page
             raise ValueError(
-                f"{self._path}: the file holds {len(tif.series)} image series (pages of more "
+                f"{self._path}: the pages of the file do not agree ({exc}); it may be damaged"
+            ) from exc
+        if n_series != 1:
+            raise ValueError(
+                f"{self._path}: the file holds {n_series} image series (pages of more "
                 "than one size, pixel type or codec), so it is not one movie"
             )
         series = tif.series[0]
@@ -495,10 +501,11 @@ class TiffPageSource:
                     f"{self._path}: frame {number} is {page.shape} {page.dtype}, not "
                     f"{shape[1:]} {series.dtype}"
                 )
-            pieces = tuple(zip(page.dataoffsets, page.databytecounts, strict=True))
+            pieces = tuple(zip(page.dataoffsets, page.databytecounts, strict=False))
             raw = page.compression == 1 and page.bitspersample == page.dtype.itemsize * 8
+            # The decoder would fill a tile or strip that the page does not list with zeros.
             if (
-                not pieces
+                len(pieces) < math.prod(page.chunked)
                 or any(o <= 0 or n <= 0 or o + n > size for o, n in pieces)
                 or (raw and sum(n for _o, n in pieces) < page.nbytes)
             ):

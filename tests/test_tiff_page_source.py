@@ -149,6 +149,36 @@ def test_a_frame_that_is_not_whole_is_refused(tmp_path: Path, compression: str |
                 source.read_frames(8, 9)
 
 
+@pytest.mark.parametrize("compression", ["zlib", None])
+@pytest.mark.parametrize(
+    "layout", [{"tile": (16, 16)}, {"rowsperstrip": 5}], ids=["tiles", "strips"]
+)
+def test_a_page_that_lists_too_few_pieces_is_refused(
+    tmp_path: Path, compression: str | None, layout: dict[str, object]
+) -> None:
+    """The decoder fills a tile or strip that the page does not list with zeros."""
+    path = _movie(tmp_path / "raw.tif", _frames(), compression=compression, **layout)
+    names = (
+        ("TileOffsets", "TileByteCounts")
+        if "tile" in layout
+        else ("StripOffsets", "StripByteCounts")
+    )
+    whole = path.read_bytes()
+    for pages, problem in ((range(9), "frame 0 are not in the file"), ([4], "do not agree")):
+        with tifffile.TiffFile(path) as tif:
+            tags = [tif.pages.get(n, aspage=True).tags[name] for n in pages for name in names]
+        data = bytearray(whole)
+        for tag in tags:  # the count of values is 4 bytes into an entry of the page directory
+            count = slice(tag.offset + 4, tag.offset + 8)
+            assert int.from_bytes(data[count], "little") == tag.count > 3
+            # Three stay, because two short values would be read from the entry itself.
+            data[count] = (3).to_bytes(4, "little")
+        damaged = tmp_path / "damaged.tif"
+        damaged.write_bytes(data)
+        with pytest.raises(ValueError, match=problem):
+            TiffPageSource(damaged)
+
+
 def _copy(path: Path, description: str) -> Path:
     return _movie(path, _frames(), compression=None, description=description)
 
