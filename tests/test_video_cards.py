@@ -78,6 +78,12 @@ def test_the_steps_follow_the_title_card_and_the_time_between_them_is_cut_out(fo
     assert [take["from"] for take in takes["light"]] == [0.0, 5.0, 8.0]
 
 
+def test_a_zoom_of_exactly_two_seconds_is_accepted(folder):
+    _edit(folder, "light", lambda record: record["steps"][0]["zoom"].update(start=0.1, end=2.1))
+    _edit(folder, "dark", lambda record: record["steps"][0]["zoom"].update(start=1.1, end=3.0999))
+    _read(folder)
+
+
 def test_two_recordings_with_different_steps_are_refused(folder):
     _edit(
         folder,

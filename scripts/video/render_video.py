@@ -110,7 +110,7 @@ def _span(
     start, end = float(item["start"]), float(item["end"])
     if not (math.isfinite(start) and math.isfinite(end) and low <= start < end <= high + 1 / FPS):
         raise VideoError(f"{what}: {start} to {end} s is not a time between {low} and {high} s")
-    if end - start < least:
+    if end - start < least - 0.5 / FPS:
         raise VideoError(f"{what}: {end - start:.2f} s is too short, at least {least} s")
     return start - low, min(end, high) - low
 

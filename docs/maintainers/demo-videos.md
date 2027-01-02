@@ -13,7 +13,7 @@ script. Users do not need this page.
 records the decisions, their reasons and the facts behind them.
 [Design of the documentation site](site-design.md#videos) gives the look of a video.
 
-Not all of the tools are in the repository yet. Each tool issue adds its commands to this page.
+The tools are not in the repository yet. Each tool issue adds its commands to this page.
 
 ## The recording machine
 
