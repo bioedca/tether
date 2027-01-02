@@ -94,6 +94,9 @@ Rejected molecules are left out, and the population line says how many. To draw 
 opens. The next project fit follows it too, and the
 [**Idealize project** dialog](idealize.md#fit-the-whole-project-in-the-application) has the same box.
 
+Curation can leave no molecule in a layer. A plot that reads a model then draws nothing, and the
+page names the layer.
+
 Choose **Transition-density plot** or **Dwell-time survival** in **Plot** to see the other two
 plots over the same series. If the project has no fit yet, the section says so in place of the
 figure. To save the plot as a figure, [export it](#export-the-figure). **View → Section → Curate and correct** takes you back to the traces.
