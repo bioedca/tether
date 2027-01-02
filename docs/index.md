@@ -20,12 +20,15 @@ publication exports carry the same stamp beside them.
 [Reproducibility and reporting](reproducibility.md) lists what Tether records, what it does not
 record and how to read it back.
 
-**Where each feature runs today.** The desktop application opens a project, curates its
-traces, fits one trace at a time and draws the population plots. Extraction runs from the
-[command line](cli.md). There, `tether batch` also applies the corrections and fits every
-molecule. From Python, you can run the corrections and whole-project fits with your own
-settings. You can also make the exports, as each
-[how-to guide](#using-tether) shows.
+**Where each feature runs today.** The desktop application extracts your movies, one at a time
+or many in a [queue](how-to/extract-traces.md#extract-a-queue-of-movies-in-the-application). It
+curates the traces, applies the corrections and fits the accepted molecules. It also draws the
+population plots and writes the exports. For a script or an unattended run, `tether batch`
+extracts, corrects and fits many movies from the [command line](cli.md). From Python, you can
+also [estimate the correction factors](how-to/apply-corrections.md#estimate-the-factors-with-a-script)
+with your own settings.
+
+Each [how-to guide](#using-tether) shows the steps.
 
 The application also shows the movies of a project in a movie panel, with their donor and
 acceptor spots. A missing or changed movie file is listed but not shown. A movie with no
