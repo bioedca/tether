@@ -87,6 +87,7 @@ __all__ = [
 
 _NODE = "result_snapshot"
 _SET_NODE = "analysis_set_version"
+_FIT_NODE = "fit"
 _SETTINGS = "settings"
 _SNAPSHOTS = "result_snapshots"
 _TABLES = "result_snapshot_tables"
@@ -473,12 +474,14 @@ def _compared_fit(
         try:
             now = read_drawn_fit(path, fit.model_name, project=fit.project)
         except KeyError:
+            if _has_fit(path, fit.model_name):  # the fit is there, but a part of it is missing
+                raise
             return SnapshotCheck((f"{label} is not there any more",))
         if now.sha256 != fit.sha256:
             # A new fit in a linked project is not shown: docs/reference/exports.md says so.
             return SnapshotCheck((f"{label} was replaced",) if fit.project == OWNER else ())
         if is_active_model_name(fit.model_name):
-            changed, unread = _compared_candidate(path, fit.model_name)
+            changed, unread = _compared_candidate(path, fit.model_name, name)
         else:
             stamp = read_staleness_stamp(path, fit.model_name)
             n = counted.get(fit.model_name) if fit.project == OWNER else None
@@ -492,12 +495,26 @@ def _compared_fit(
     return SnapshotCheck(stale, tuple(unread))
 
 
-def _compared_candidate(path: Path, instance: str) -> tuple[list[str], list[str]]:
+def _has_fit(path: Path, model_name: str) -> bool:
+    import h5py  # noqa: PLC0415
+
+    from tether.project.idealize import IDEALIZATION_GROUP  # noqa: PLC0415
+    from tether.project.scan_active import is_active_model_name  # noqa: PLC0415
+
+    parent = _SETTINGS if is_active_model_name(model_name) else IDEALIZATION_GROUP
+    with h5py.File(path, "r") as f:
+        return f"{parent}/{model_name}" in f
+
+
+def _compared_candidate(path: Path, instance: str, here: str) -> tuple[list[str], list[str]]:
     """Say what changed since a fit of a model scan, and why a project was not compared.
 
-    [`tether.project.scan.stale_reasons`][] gives the two as one list, because such a candidate
-    is refused for either. The molecules of one fit can be in several projects.
+    The rules are those of [`tether.project.scan.stale_reasons`][]: a later version of the set of
+    the candidate, a stale mark on it, or a molecule that changed. That function gives the two as
+    one list, because such a candidate is refused for either. The molecules of one fit can be in
+    several projects, and ``here`` names the one at ``path``.
     """
+    from tether.project.jobs import read_stale_marks  # noqa: PLC0415
     from tether.project.scan import _changed, _open_store, read_scan_candidates  # noqa: PLC0415
 
     (candidate,) = (c for c in read_scan_candidates(path) if c.instance == instance)
@@ -507,12 +524,23 @@ def _compared_candidate(path: Path, instance: str) -> tuple[list[str], list[str]
         rows.setdefault(ref, []).append((molecule_id, input_hash))
     changed: list[str] = []
     unread: list[str] = []
+    try:
+        versions = read_analysis_set_versions(path, candidate.set_id)
+        latest = versions[-1].version if versions else candidate.version
+        marks = {m.instance: m.event for m in read_stale_marks(path) if m.node == _FIT_NODE}
+        if latest != candidate.version:
+            changed.append(f"its analysis set has version {latest}, not {candidate.version}")
+        elif instance in marks:
+            changed.append(marks[instance])
+    except _UNREADABLE as exc:  # a damaged version does not hide a change of a molecule
+        unread.append(f"the analysis set of the fit {instance} cannot be read ({exc})")
     for ref, pairs in rows.items():
         try:
-            store = _open_store(path, ref, links, {i for i, _ in pairs})
-            (unread if isinstance(store[1], str) else changed).extend(_changed(store, pairs))
+            name, data = _open_store(path, ref, links, {i for i, _ in pairs})
+            found = _changed((here if ref == OWNER else name, data), pairs)
+            (unread if isinstance(data, str) else changed).extend(found)
         except _UNREADABLE as exc:  # a damaged project does not hide a change in another one
-            name = links[ref].path.name if ref in links else "this project"
+            name = links[ref].path.name if ref in links else here
             unread.append(f"{name} cannot be read ({exc})")
     return changed, unread
 

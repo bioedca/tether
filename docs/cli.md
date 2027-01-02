@@ -4144,6 +4144,7 @@ A result is stale when it no longer agrees with the data. `tether results list`,
   does not change the molecules of the set does not make the result stale.
 - A fit that the figure drew is stale: its molecules changed after the fit. This also applies to a
   molecule of the fit that is not in the set. The reason names the fit.
+- A fit of a model scan that the figure drew is stale: its analysis set has a new version.
 - A fit that the figure drew was replaced or removed.
 - The project is a copy of some molecules, and the set has molecules that the copy does not have.
 

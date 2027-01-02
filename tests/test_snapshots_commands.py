@@ -374,6 +374,13 @@ def test_a_linked_project_is_compared_or_named_as_not_checked(tmp_path, capsys) 
         _export(project, drawn, tmp_path / "out")
     path = project.path
     assert _said(path, capsys) == (None, [])
+    with h5py.File(other.path, "r+") as f:  # a fit with a missing part was not removed
+        nstates = f["idealization"][MODEL].attrs.pop("nstates")
+    stale, (unread,) = _said(path, capsys)
+    assert (stale, unread.startswith("two.tether cannot be read (")) == (None, True)
+    assert _results_ready(path, capsys)
+    with h5py.File(other.path, "r+") as f:
+        f["idealization"][MODEL].attrs["nstates"] = nstates
     _edit(other.path, "molecules", analysis_window=[(2, 6)])
     stale, unread = _said(path, capsys)
     assert unread == []
@@ -431,6 +438,48 @@ def test_the_active_fit_of_a_scan_is_compared_in_each_project(
     assert f"the fit {name} is stale: {mine} since the fit" in stale
     assert unread
     assert all(why.startswith("two.tether cannot be read (") for why in unread)
+
+
+def test_a_linked_scan_fit_is_stale_when_its_own_set_has_a_later_version(
+    sidecar,  # noqa: F811
+    tmp_path,
+    capsys,
+) -> None:
+    project, keys = _store(tmp_path / "day1", "one")
+    path, name = project.path, "scan_candidates/all_vbconhmm_K2"
+    with _locked(project):
+        other, version = _linked(project, keys, tmp_path)
+    theirs = next(k for ref, k in version.definition.members.items() if ref != sets.OWNER)
+    with _locked(other):
+        own = _frozen(other, _definition(list(theirs)))
+    scan_service.run(_request(other.path, nstates=(2,)))
+    chosen = {"candidate": "all_vbconhmm_K2", "by": "A", "report": str(tmp_path / "fits.json")}
+    compare.select(compare.SelectFitRequest(project=str(other.path), analysis_set="WT", **chosen))
+    with _locked(Project.open(path)) as project:
+        drawn = _composition(Project.open(other.path), version, plot=TDP, model_name=name)
+        _export(project, drawn, tmp_path / "out")
+    assert _said(path, capsys) == (None, [])
+
+    # Only the definition changes, so each molecule of the fit is still the one that it read.
+    with _locked(Project.open(other.path)) as other:
+        changed = dataclasses.replace(own.definition, kinetic=False)
+        sets.save_analysis_set(other, changed, ME, set_id=own.set_id)
+        sets.freeze_analysis_set(other, own.set_id, ME)
+    assert _said(path, capsys) == (
+        f"the fit {name} of two.tether is stale: its analysis set has version 2, not 1",
+        [],
+    )
+
+    # A damaged version in the linked project does not hide a molecule that changed.
+    with h5py.File(other.path, "r+") as f:
+        rows = f["settings/analysis_set_versions"]
+        row = rows[0]
+        row["document_sha256"] = b"0" * 64
+        rows[0] = row
+    _edit(other.path, "molecules", analysis_window=[(2, 6)])
+    stale, (unread,) = _said(path, capsys)
+    assert "of two.tether is stale: two.tether: 1 of 4 molecule(s) changed since the fit" in stale
+    assert unread.startswith(f"the analysis set of the fit {name} cannot be read (")
 
 
 def test_a_damaged_result_does_not_stop_the_status(exported, capsys) -> None:
