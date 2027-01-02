@@ -343,8 +343,12 @@ The ranker needs the feature values of the project, and at least one accept and 
 When it cannot fit, the list stays in file order, and the dock and the **Messages** panel say why.
 The status bar says it too, unless it keeps the result of an action, such as an added movie.
 
+The labels of a [movie that was extracted again](#after-a-movie-is-extracted-again) do not train
+the ranker until you confirm them. When no other label can train, the dock says how many labels
+wait and where to confirm them.
+
 When molecules have no feature values, the dock says how many have none. Click **Compute now**
-to compute them.
+to compute them. The button is off in a read-only project, and its tooltip says why.
 
 The computation runs as a job. The status bar shows its progress and a **Cancel** button. A
 cancel writes nothing. When the job ends, the ranker fits again. A search that is open in the
@@ -1276,6 +1280,11 @@ not change.
 
 A carried label does not train the quality ranker until you confirm it. An accept or a reject
 of the molecule confirms it too. `tether status` prints the counts of the three groups.
+
+With no model loaded and only carried labels, the list opens in file order. After you confirm the
+last one on this page, the ranker fits, and the list sorts one time. After an accept or a reject in
+the trace view, the list keeps its order. The **Ranker** dock then says when the labels can train
+the ranker.
 
 ## Curate while another curator holds the project
 

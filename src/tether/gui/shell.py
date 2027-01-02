@@ -1188,6 +1188,10 @@ class TetherShell:
         self._store_rows: list[int] = []
         self._presort_read: Any = None
         self._presort_fit: Any = None
+        # Whether the open project had carried labels that wait when its labels were read, and
+        # whether the fit came after their confirmation and not at the open (#2651).
+        self._labels_waited = False
+        self._fit_confirmed = False
         # The gates of the threshold reject (#643): the button and the menu action.
         self._threshold_gates: list[Any] = []
         # The "recommended next" badges (#642): the /molecules rows badged for the movie
@@ -4018,6 +4022,7 @@ class TetherShell:
         self._feature_gap = None
         self._presort_read = None
         self._presort_fit = None
+        self._labels_waited = self._fit_confirmed = False
         self._read_again_line = None
         self._pending_label_rows = frozenset()
         self._recommended = ()
@@ -4062,6 +4067,20 @@ class TetherShell:
         self._ranker_dock = self._attach_section_dock(
             CURATE_SECTION, "Ranker", self._ranker_panel.widget, DockArea.RIGHT
         )
+        self._sync_compute_now()
+
+    def _sync_compute_now(self) -> None:
+        """Turn **Compute now** of both docks off in a read-only project, which takes no value.
+
+        Its tooltip says why, as those of the other actions that write do (#2651).
+        """
+        from tether.gui.ranker_panel import compute_unavailable
+
+        reason = compute_unavailable(self._curation_read_only_reason)
+        if self._ranker_panel is not None:
+            self._ranker_panel.set_actions({"compute": reason})
+        if self._similar_panel is not None:
+            self._similar_panel.set_compute_unavailable(reason)
 
     def _set_ranker_model(self, text: Any, level: Any = None) -> None:
         """Show the state of the ranker in its dock and in the status area.
@@ -4222,7 +4241,7 @@ class TetherShell:
         runs. With no model to fit, the list stays in file order and the status says why.
         """
         from tether.gui.messages import Level
-        from tether.services.ranking import fit_presort, read_presort
+        from tether.services.ranking import read_presort
 
         self._ensure_ranker_dock()
         try:
@@ -4241,6 +4260,13 @@ class TetherShell:
         if read.inputs is None:
             self._apply_presort(None, read.reason)
             return
+        self._labels_waited = read.inputs.training.n_waiting > 0
+        self._fit_presort_read(read)
+
+    def _fit_presort_read(self, read: Any) -> None:
+        """Fit the ranker on ``read`` on its worker; the list sorts when the scores arrive."""
+        from tether.services.ranking import fit_presort
+
         assert self._ranker_panel is not None
         self._ranker_panel.set_model(
             "Fitting the ranker's model. The list is in file order until the scores arrive."
@@ -4254,6 +4280,68 @@ class TetherShell:
             on_finished=lambda end: self._read_when_free(lambda: self._on_presort_finished(end)),
         )
         self._sync_ranker_controls()  # the ranker is busy now
+
+    def _follow_confirmation(self, *, sort: bool = False) -> None:
+        """Make the text of the Ranker dock right again after a label of the project changed.
+
+        Only for a project that opened with carried labels that wait, and that has no scores:
+        its text counts those labels (#2651). A confirmation on the reconciliation page gives
+        ``sort``: when no label waits any more and the labels can train, the ranker fits and
+        the list sorts once. An accept or a reject in the trace view confirms a carried label
+        too, but there the order of the pass stays and the text says what to do.
+        """
+        from tether.project.gbranking import training_refusal
+        from tether.services.ranking import read_presort
+
+        path, panel = self._project_path, self._ranker_panel
+        if not self._labels_waited or self._presort_fit is not None:
+            return
+        if path is None or panel is None or self._project_in_use():
+            return
+        active = self._rank_tasks.active
+        fitting = active is not None and active.context == self._presort_token
+        if fitting and training_refusal(self._presort_read.inputs) is None:
+            return  # the scores arrive
+        try:
+            read = read_presort(path)
+        except Exception as exc:  # noqa: BLE001 - the project is open; only this read failed
+            panel.set_model(f"No model loaded: the ranker could not read the project: {exc}")
+            return
+        self._presort_read = read
+        self._show_feature_gap(path, read.needs_values)
+        if fitting and read.inputs is not None:
+            # The list waits for its first sort, and the answer would be about the old labels.
+            self._presort_token += 1
+            self._rank_tasks.abandon()
+            self._fit_confirmed = True
+            self._fit_presort_read(read)
+            return
+        reason, n_waiting = read.reason, 0
+        if read.inputs is not None:
+            reason, n_waiting = training_refusal(read.inputs), read.inputs.training.n_waiting
+        if reason is None:
+            if sort and n_waiting == 0 and not self._rank_tasks.busy:
+                self._fit_confirmed = True
+                self._fit_presort_read(read)
+                return
+            reason = "the labels of this project can train the ranker now"
+            if n_waiting:
+                labels = "carried label waits" if n_waiting == 1 else "carried labels wait"
+                reason += f", and {n_waiting} {labels} for confirmation"
+            reason += ". Press Retrain model to sort the next movies, or open the project again"
+        text = self._no_model_text(reason, read.detail)
+        panel.set_model(text if isinstance(text, str) else text.text)
+        self._show_condition_model(self._molecule_list.currentRow())
+
+    def _no_model_text(self, reason: str | None, detail: str | None) -> Any:
+        """The state of a ranker with no model: a line, or a refusal when values are missing."""
+        from tether.gui.ranker_panel import values_refusal
+
+        if self._feature_gap is None:
+            return f"No model loaded: {reason}. The list is in file order."
+        what = "No model loaded: the list is in file order"
+        read_only = self._curation_read_only_reason is not None
+        return values_refusal(what, self._feature_gap, detail, read_only=read_only)
 
     def _on_presort_finished(self, outcome: TaskOutcome) -> None:
         """Sort the list once by the scores, unless the list changed since the fit started.
@@ -4290,7 +4378,6 @@ class TetherShell:
         A condition whose model loaded (#640) is scored by that model; the other molecules
         by the fit of the project at open (#639), when there is one.
         """
-        from tether.gui.ranker_panel import values_refusal
         from tether.services.ranking import combined_fit, model_scores
         from tether.services.ranking_reject import condition_model_identity
 
@@ -4308,11 +4395,7 @@ class TetherShell:
             scores.update(own)
             models.update(dict.fromkeys(own, condition_model_identity(session.model)))
         if fit is None and not scores:
-            text: Any = f"No model loaded: {reason}. The list is in file order."
-            if self._feature_gap is not None:
-                what = "No model loaded: the list is in file order"
-                text = values_refusal(what, self._feature_gap, read.detail)
-            self._set_ranker_model(text, level)
+            self._set_ranker_model(self._no_model_text(reason, read.detail), level)
             return
         self._presort_fit = combined_fit(read, fit, scores, models)
         self._file_order_gate.recheck()
@@ -4356,9 +4439,14 @@ class TetherShell:
             scores = "" if not sources else " scores the other molecules"
             if fit.score_by_row.keys() <= fit.model_by_row.keys():
                 scores = " gives no score now"
+            when = (
+                "after you confirmed its carried labels"
+                if self._fit_confirmed
+                else "when it opened"
+            )
             parts.append(
                 f"Model fitted on the {fit.n_train} labeled molecules of this project "
-                f"({fit.n_good} accepted) when it opened{scores}."
+                f"({fit.n_good} accepted) {when}{scores}."
             )
         parts += [f"The model of condition {cid} that is loaded now gave no score." for cid in idle]
         parts += [
@@ -5826,6 +5914,7 @@ class TetherShell:
         self._similar_dock.setFeatures(features.DockWidgetMovable | features.DockWidgetFloatable)
         # Floated, the dock is its own window; the curation keys still act there.
         self._event_filter.add_scope_widget(self._similar_dock)
+        self._sync_compute_now()
 
     def _rerun_similar(self, scope: str) -> None:
         """Search again from the same molecule, in ``scope`` (the dock's scope box).
@@ -5867,7 +5956,10 @@ class TetherShell:
         if result.reason is not None and self._project_path is not None:
             gap = self._feature_gap_text(self._project_path, result.needs_values)
             if gap is not None:
-                refusal = values_refusal(no_search_text(name), gap, result.detail)
+                read_only = self._curation_read_only_reason is not None
+                refusal = values_refusal(
+                    no_search_text(name), gap, result.detail, read_only=read_only
+                )
         self._ensure_similar_dock()
         assert self._similar_panel is not None and self._similar_dock is not None
         rows = []
@@ -8057,6 +8149,7 @@ class TetherShell:
             if gate is not None:
                 gate.recheck()
         self._sync_ranker_controls()
+        self._sync_compute_now()
         self._sync_extraction_project()
 
     def _running_task_reason(self) -> str | None:
@@ -9086,6 +9179,7 @@ class TetherShell:
         self._sync_guided()
         self._sync_corrected_view()
         self._reload_generation_page()
+        self._follow_confirmation()
         return self._readiness
 
     def _sync_corrected_view(self) -> None:
@@ -11738,6 +11832,8 @@ class TetherShell:
             self._status(f"Confirm failed: {exc}")
             return None
         self._queue_readiness_refresh()
+        self._follow_confirmation(sort=True)
+        self._read_again_line = self._messages.latest  # the line below is the result
         self._status(f"Confirmed {len(result.confirmed)} carried molecule(s)")
         return result
 
