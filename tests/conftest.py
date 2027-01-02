@@ -151,7 +151,13 @@ def qapp(qapp, request: pytest.FixtureRequest):
     it on the same worker had installed it. Without it, Windows draws the panel in its own style,
     whose sizes differ. ``qtbot`` asks for this fixture too. The first call in a process does the
     work, and each later one returns at once.
+
+    The plots that a test makes have the layout guard of the running program too (#2483), so
+    the collector does not end the process when it frees one.
     """
+    from tether.gui.app import install_layout_guard
+
+    install_layout_guard()
     if request.node.nodeid.partition("[")[0] not in _START_WITHOUT_THE_THEME:
         from tether.gui import theme
 
