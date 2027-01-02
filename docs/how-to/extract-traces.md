@@ -225,7 +225,8 @@ When the extraction ends, the **Extraction result** panel shows. Check four thin
       change and extract the movie again under another project name. In place of that, you can
       [exchange the halves from Curate](#correct-a-movie-whose-halves-are-swapped). For a movie
       of the open project, the line tells you to do so. That keeps your settings and your
-      labels, with a channel map too. Then change the control before the next movie.
+      labels, with a channel map too. Then change the control before the next movie. With a
+      channel map, the line gives [two ways](#when-the-halves-of-a-channel-map-look-swapped).
     - `Donor side, inconclusive:`. The check cannot decide, which is usual with low FRET, with no
       acceptor or with few molecules. Do
       [the check on a few traces](#when-the-donor-side-check-cannot-decide).
@@ -234,7 +235,7 @@ When the extraction ends, the **Extraction result** panel shows. Check four thin
    `Tags: none. The extraction applied no tag to the molecules.`
 
 The donor-side check never changes the data
-([how it works](../cli.md#get-donor-side-right-and-read-the-donor-side-check)).
+([how it works](../compatibility.md#getting-donor-side-backwards-raises-no-error-and-relabeling-afterwards-will-not-fix-it)).
 
 <!-- Screenshot: the Extraction result panel. -->
 
@@ -243,7 +244,9 @@ molecule selected.
 
 The option **Compute the feature values after the extraction** is on by default. Tether then
 computes the values that the ranker and **Find similar traces** read. **Open in Curate** shows when
-they are ready.
+they are ready. If Tether cannot compute them, the first line of the panel ends with
+`Feature values not computed:` and the reason. The window holds that line as a warning until you
+click **Dismiss** in the status bar.
 
 An extraction applies one tag, and only when the registration is over the gate and you accept
 it. The panel lists it with this line:
@@ -411,6 +414,25 @@ When the donor bleaches first, both traces fall together.`
     - The other trace never reaches background. That can be a change of FRET state too.
 
 A conclusive result does not add the next check.
+
+### When the halves of a channel map look swapped
+
+A channel map says where the donor half is, so **Donor half** does not change a run that uses one.
+The warning then gives two ways. Use one of them:
+
+- Correct the map. For a `.tmap`, the line says: `check the channel order of the .tmap`. For a
+  channel map file, it sends you to **Calibration → Make channel map…**. If you made the map in an
+  earlier session, that window has no bead file. So the line says: `first choose the bead file with
+  Choose… if Bead file shows None chosen`. Then set **Channels** to the other order, fit again and
+  click **Use in extraction**.
+- Use no map. In **Registration**, choose **Native fit from the movie's own spots**. Then set
+  **Donor half** to the side that the line gives. That is the half where the map put the
+  acceptor. The channels of some maps are one above the other. The line then names **Channel
+  layout** and **Donor half of the layout** instead.
+
+If Tether cannot tell the half from the spots, the line sends you to the **Movie** panel of Curate.
+Look there for the half with the acceptor spots of this movie. When both channels are in one half,
+no **Donor half** parts them. Then set **Channel layout** to top-bottom or rectangles.
 
 ### Correct a movie whose halves are swapped
 
@@ -739,13 +761,22 @@ the others.
    a project that exists, the queue adds its movies to it. The queue keeps its project until you
    click **Clear**.
 
-Every movie of the queue gets the same registration and the same options. The **Condition** and
-the **Frame time (s)** of the page do not count here. Each movie gets the provisional condition
-parsed from its filename, and the frame time that its file records. A channel map file (`.npz`)
-is not possible in the queue. Use a `.tmap` or a native fit.
+Every movie of the queue gets the same registration and the same options. All three choices of
+**Registration** are possible: a native fit, a channel map file (`.npz`) and a `.tmap`. With a
+map file or a `.tmap`, set **Channel layout** to `(none)`.
 
-The queue skips a movie that the project holds already. To extract such a movie again, use
-**Extract…**.
+The queue also takes two values from the **Project** group of the page:
+
+- **Condition**: each movie gets this name. If the field is empty, each movie gets the
+  provisional condition parsed from its filename. So clear the field when the movies of the queue
+  have different conditions.
+- **Frame time (s)**: each movie whose file records no frame time gets the value that you typed.
+  A movie whose file records one keeps it. You cannot type a value while the field shows the
+  frame time that the file of the movie records. Choose a movie whose file records none first. A
+  value that came from the Import dock is for its own movie, so the queue does not use it.
+
+The queue skips a movie that the project holds already. That movie keeps its condition and its
+frame time. To extract such a movie again, use **Extract…**.
 
 The table shows each movie with its state:
 
@@ -772,12 +803,14 @@ project stages that are not complete. If nothing stopped the queue, you can chan
 the registration or the options first. The movies that failed then get the new ones.
 
 **Cancel** stops the queue between two stages. The movies that are done stay in the project. The
-next start goes on after them, with the registration and the options that they had. To use other
+next start goes on after them, with the same registration, options, condition and frame time. A
+line above **Start the queue** names the map file, the condition and the frame time. To use other
 ones, click **Clear** first.
 
 If you close the application, the queue stops in the same way.
 **Queue** shows the movies that are left when you open the application again. They keep their
-registration and their options. Click **Start the queue** to go on, or **Clear** to drop them.
+registration, options, condition and frame time. Click **Start the queue** to go on, or **Clear**
+to drop them.
 
 ### Extract a folder from the command line
 
@@ -827,6 +860,10 @@ detector. For a donor on the right, add `--channel-layout side-by-side --layout-
 shared `--tmap` sets the channel layout from the map instead. A shared `--tdat` replaces only the
 detector settings, never the donor side. An
 [extraction profile](../cli.md#extraction-profiles) sets every option.
+
+For a channel map file (`.npz`) in place of a `.tmap`, give `--map`. `--condition` names the
+condition of every movie. `--frame-time` gives the seconds per frame of each movie whose file
+records none. They mean the same as for `tether extract`.
 
 The batch summary marks a movie whose halves look swapped `halves-swapped?`. It lists that
 movie at the end. So a movie with its donor on the other side is named there, if it has

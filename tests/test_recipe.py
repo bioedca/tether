@@ -32,6 +32,7 @@ from tether.services import ExtractRequest, IdealizeRequest, ReextractRequest, r
 from tether.services import recipe as rc
 from tether.services.base import Request, RequestError, request_from_mapping
 from tether.services.batch import BatchResult
+from tether.services.corrections import correction_failure
 from tether.services.idealize import IdealizeResult, ModelRefit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1965,6 +1966,127 @@ def test_an_approval_of_the_factors_completes_a_failed_correction_step(tmp_path,
     assert main(["run", str(path), "--resume"]) == 0
     out = capsys.readouterr().out
     assert "skipped: not run again: the approval of correction version 1, stored by Ana at" in out
+
+
+# --- a correction step that withheld a factor of some molecules (#2654) -------------------------
+
+
+def _withheld(tmp_path: Path, factor: list[float], conditions: list[str]) -> tuple[Path, Path]:
+    """A recipe of a pass and its report, and the project: ``factor`` is the α of each molecule."""
+    gamma = [1.1 if a == a else NAN for a in factor]
+    project = _factors(tmp_path, alpha=factor, gamma=gamma, conditions=conditions)
+    pass_ = _step("correct run", project="f.tether")
+    report = _step("correct report", project="f.tether", kind="gamma", output="gamma.json")
+    return _write(tmp_path, _recipe(pass_, report)), project
+
+
+def _methods(project: Path) -> list[str]:
+    with h5py.File(project, "r") as f:
+        return [m.decode() for m in f["molecules"]["table"]["correction_method"]]
+
+
+def test_a_withheld_factor_stops_the_recipe_until_its_condition_is_corrected(
+    tmp_path, capsys
+) -> None:
+    path, project = _withheld(tmp_path, [0.1, 0.1, NAN, NAN], ["a", "a", "b", "b"])
+    alone = tmp_path / "alone.tether"
+    shutil.copyfile(project, alone)
+    assert main(["correct", "run", str(alone)]) == 3
+    line = capsys.readouterr().err
+
+    assert main(["run", str(path)]) == 1
+    out, err = capsys.readouterr()
+    reason = "corrections unavailable for b: 2 molecule(s) stay at apparent E"
+    assert out == f"step 1/2 correct run: failed: {reason}\n"
+    assert line.startswith("tether correct run: corrections unavailable for b: a factor was")
+    assert err.startswith(line + "tether run: a step failed;")
+    assert not (tmp_path / "gamma.json").exists()  # no later step ran
+    # The work on the other condition is kept.
+    unavailable = "apparent-E (corrections unavailable)"
+    assert _methods(project) == ["corrected"] * 2 + [unavailable] * 2
+    (job,) = read_jobs(project)
+    assert (job.state, job.error) == (JobState.FAILED, f"_StepFailed: {reason}")
+
+    assert main(["run", str(path), "--resume"]) == 1
+    assert capsys.readouterr().err.startswith(line)
+
+    _override(project, "b")
+    before = hashlib.sha256(project.read_bytes()).hexdigest()
+    capsys.readouterr()
+    assert main(["run", str(path), "--resume"]) == 0
+    first, second = capsys.readouterr().out.splitlines()
+    assert first.startswith("step 1/2 correct run: skipped: not run again: the manual α and γ")
+    assert second == "step 2/2 correct report: done"
+    assert hashlib.sha256(project.read_bytes()).hexdigest() == before
+    assert _methods(project) == ["corrected"] * 2 + ["manual"] * 2
+
+
+def test_an_override_does_not_pass_over_another_condition_with_a_withheld_factor(
+    tmp_path, capsys
+) -> None:
+    # One molecule of "c" is corrected, so the project names no failure after the override of "b".
+    path, project = _withheld(tmp_path, [0.1, NAN, 0.1, NAN], ["a", "b", "c", "c"])
+    assert main(["run", str(path)]) == 1
+    assert "corrections unavailable for b, c: 2 molecule(s)" in capsys.readouterr().out
+    _override(project, "b")
+    assert correction_failure(project) is None
+    capsys.readouterr()
+    assert main(["run", str(path), "--resume"]) == 1
+    assert capsys.readouterr().out.startswith("step 1/2 correct run: failed: ")
+    assert not (tmp_path / "gamma.json").exists()
+
+
+def test_new_evidence_for_the_condition_lets_the_step_run_to_its_end(tmp_path, capsys) -> None:
+    path, project = _withheld(tmp_path, [0.1, NAN], ["a", "b"])
+    assert main(["run", str(path)]) == 1
+    with h5py.File(project, "r+") as f:  # as a pass that reads a donor-only sample leaves it
+        table = f["molecules"]["table"][:]
+        table["alpha"], table["gamma"] = 0.1, 1.1
+        f["molecules"]["table"][:] = table
+    capsys.readouterr()
+    assert main(["run", str(path), "--resume"]) == 0
+    assert capsys.readouterr().out.startswith("step 1/2 correct run: done\n")
+    assert _methods(project) == ["corrected"] * 2
+
+
+def test_an_approval_completes_the_step_only_when_its_version_is_applied(tmp_path, capsys) -> None:
+    from test_cli_correct import REF, A, B, _gamma_review
+
+    project = _gamma_review(tmp_path, [A] * 12 + [B] * 12)
+    path = _write(tmp_path, _recipe(_step("correct run", project="p.tether")))
+    with h5py.File(project, "r+") as f:
+        found = f["molecules"]["table"][:]
+        table = found.copy()
+        table["alpha"][12:] = table["gamma"][12:] = NAN
+        f["molecules"]["table"][:] = table
+    assert main(["run", str(path)]) == 1
+    with h5py.File(project, "r+") as f:  # new evidence gives the factors of the other condition
+        table = f["molecules"]["table"][:]
+        table["alpha"], table["gamma"] = found["alpha"], found["gamma"]
+        f["molecules"]["table"][:] = table
+    for condition in (A, B):
+        bt = ["correct", "bleedthrough", str(project), condition, "--alpha", "0.1"]
+        assert main([*bt, "--source", "donor-only-sample", "--reference", REF]) == 0
+    assert main(["correct", "approve", str(project), "--by", "Ana"]) == 0
+    assert correction_failure(project) is None
+    capsys.readouterr()
+    # The molecules of the other condition are still at apparent E.
+    assert main(["run", str(path), "--resume"]) == 1
+    assert "approved factors are applied by the step" in capsys.readouterr().out
+
+    assert main(["correct", "apply", str(project), "--by", "Ana"]) == 0
+    capsys.readouterr()
+    assert main(["run", str(path), "--resume"]) == 0
+    assert "not run again: the applied correction version 1, stored by Ana" in (
+        capsys.readouterr().out
+    )
+
+
+def test_apparent_e_by_choice_is_no_failure_of_a_step(tmp_path) -> None:
+    _, project = _withheld(tmp_path, [0.1, NAN], ["a", "b"])
+    step = _step("correct run", project="f.tether", apparent_e_only=True)
+    assert main(["run", str(_write(tmp_path, _recipe(step)))]) == 0
+    assert set(_methods(project)) == {"apparent-E (user toggle)"}
 
 
 # --- the empty file of a killed publish (#2487) -----------------------------------------------

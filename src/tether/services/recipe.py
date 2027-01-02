@@ -16,10 +16,11 @@ relative path in a step is read from the folder of the recipe file.
 [`run_recipe`][] runs the steps in order, each through its service command and each as a
 stored job (ADR-0126) in the project the step writes. The job's one part names the recipe
 by its SHA-256 and the step by its number. A per-user checkpoint marks the completed
-prefix of the latest run, including steps that write no project. A failed ``correct run``
-step counts as completed for a resume once a person repaired the project: it records no
-correction failure, and holds an override or an approval of the factors that a person stored
-after that failed attempt (ADR-0102, amendment of 2026-12-23).
+prefix of the latest run, including steps that write no project. A ``correct run`` step that
+withheld a factor of a molecule fails. It counts as completed for a resume once a person repaired
+the project: no molecule stays at apparent E for a withheld factor, the project records no
+correction failure, and a person stored an override or an approval of the factors, or applied an
+approved version, after that failed attempt (ADR-0102, amendments of 2026-12-23 and 2027-01-02).
 A command that reaches an approval step asks an [`ApprovalGate`][]: an approval already
 recorded lets it go on, a policy is the command's to apply, and with neither the run
 stops with [`ApprovalStop`][] (exit code ``4`` of ``tether run``). [`recipe_from_project`][]
@@ -51,6 +52,7 @@ from tether.services.base import (
     request_to_mapping,
 )
 from tether.services.batch import BatchRequest, BatchResult
+from tether.services.compositions import OpenCompositionResult
 from tether.services.condition_fits import SAVED, ConditionFitsResult
 from tether.services.correction_commands import CORRECT_RUN, CorrectPassResult
 from tether.services.correction_commands import PERSON_ONLY as _CORRECT_PERSON_ONLY
@@ -61,6 +63,7 @@ from tether.services.deposit import (
     DepositUploadResult,
 )
 from tether.services.exports import PlotRequest
+from tether.services.maps import MapCheckResult
 from tether.services.package import PackageCheckResult, PackageVerifyResult
 from tether.services.scan import (
     ScanFitRequest,
@@ -118,6 +121,7 @@ _POLICY_ACTOR = {
     "reopen-curation": "reopen curation",
     "plot": "save a result snapshot",
     "set create": "make an analysis set",
+    "set edit": "change an analysis set",
     "set add": "change an analysis set",
     "set remove": "change an analysis set",
     "set group": "change an analysis set",
@@ -671,6 +675,28 @@ def _project_runs(
         yield part.get("run_id"), part.get("attempt_id"), job.stored_state is JobState.DONE
 
 
+def _has_withheld_factor(project: str) -> bool:
+    """Whether a pass left a molecule of ``project`` at apparent E for a withheld factor (a read).
+
+    It reads each molecule with frames, in every condition. ``correction_failure`` does not name
+    a condition of which only some molecules were withheld, and it names none after an approval.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+    from tether.project.correct import METHOD_APPARENT_UNAVAILABLE  # noqa: PLC0415
+
+    with h5py.File(project, "r") as f:
+        rows = f["molecules"][TABLE].fields(["frame_range", "correction_method"])[()]
+    withheld = METHOD_APPARENT_UNAVAILABLE.encode("utf-8")
+    return any(
+        int(last) > int(first) and method == withheld
+        for (first, last), method in zip(
+            rows["frame_range"], rows["correction_method"], strict=True
+        )
+    )
+
+
 def _person_repair(
     recipe: Recipe, step: RecipeStep, run_id: str | None, attempt_id: str | None = None
 ) -> str | None:
@@ -679,8 +705,10 @@ def _person_repair(
     The pass refuses a project with manual or approved factors, so a step that failed could
     never run again after a person repaired the project (#1878). The step counts as completed
     when its latest attempt in the run ``run_id`` is stored *failed*, the project records no
-    correction failure, and a person stored an override or an approval of the factors after
-    that attempt. Both are transitions of the correction state, with the person and the time.
+    correction failure, no molecule is left with a withheld factor, and a person stored an
+    override or an approval of the factors, or applied an approved version, after that attempt.
+    Each is a transition of the correction state, with the person and the time. So the record for
+    one condition does not complete the step while another has a withheld factor (#2654).
     """
     from tether.project import correction_states as cs  # noqa: PLC0415
     from tether.project.jobs import JobState  # noqa: PLC0415
@@ -700,7 +728,7 @@ def _person_repair(
     )
     if failed is None or failed.stored_state is not JobState.FAILED:
         return None
-    if correction_failure(project) is not None:
+    if correction_failure(project) is not None or _has_withheld_factor(project):
         return None
     for record in reversed(cs.read_correction_transitions(project, cs.PROJECT_SCOPE)):
         # Both times are the UTC ISO 8601 text of one fixed width, so they compare as text.
@@ -710,6 +738,9 @@ def _person_repair(
             continue
         if record.event is cs.CorrectionEvent.APPROVE:
             what = f"the approval of correction version {record.detail.get('factor_version')}"
+        elif record.event is cs.CorrectionEvent.APPLY_CORRECTION:
+            # A resume between the approval and this leaves the approval older than the attempt.
+            what = f"the applied correction version {record.detail.get('correction_version')}"
         elif record.event is cs.CorrectionEvent.OVERRIDE or (
             # The override sends this event in BLEEDTHROUGH_REQUIRED, and only it gives a γ.
             record.event is cs.CorrectionEvent.CONFIRM_BLEEDTHROUGH and "gamma" in record.detail
@@ -1056,7 +1087,7 @@ class RecipeRun:
         return any(s.deferred for s in self.steps)
 
 
-#: The results of #958 that name their own problem (``problem()``), which fails the step.
+#: The results that name their own problem (``problem()``), which fails the step (#958, #2654).
 _CHECKED_RESULTS = (
     PackageCheckResult,
     PackageVerifyResult,
@@ -1065,6 +1096,8 @@ _CHECKED_RESULTS = (
     DepositStatusResult,
     ScanResult,
     ConditionFitsResult,
+    MapCheckResult,
+    OpenCompositionResult,
 )
 
 #: The message of a step that ran with a stage deferred (``tether batch`` exit 3).
@@ -1077,7 +1110,10 @@ def _result_outcome(result: Any) -> tuple[str, bool]:
     A ``batch`` result counts its failed movies in its summary; an ``import`` result counts
     them itself (#1610). A command that finishes with a movie failed has failed. A
     ``correct run`` that corrected none of its molecules has failed too: it is the total
-    correction failure for which ``tether correct run`` exits ``5`` (PRD §7.2, #656). A
+    correction failure for which ``tether correct run`` exits ``5`` (PRD §7.2, #656). So has one
+    that withheld a factor of some molecules, for which the command exits ``3``, a ``map check``
+    whose map may not register the movie, and an ``open-composition`` with a series or a plot
+    that cannot be drawn as saved (#2654). A
     ``package`` or ``deposit`` result that names a problem has failed too: a package source
     that is missing or has another checksum, a draft that is not whole after an upload, or a
     deposit that could not be read (#958). So has a scan with a fit that was not stored, and
@@ -1087,6 +1123,15 @@ def _result_outcome(result: Any) -> tuple[str, bool]:
         failed = result.failure.conditions if result.failure is not None else ()
         where = f" for {', '.join(c or '(no condition)' for c in failed)}" if failed else ""
         return f"corrections unavailable{where}: no molecule carries a correction", False
+    # This pass takes no override, so a molecule at apparent E is there by choice or was withheld.
+    if (
+        isinstance(result, CorrectPassResult)
+        and (s := result.summary).n_apparent
+        and not s.apparent_e_only
+    ):
+        where = ", ".join(c.condition_id or "(no condition)" for c in s.conditions if c.n_apparent)
+        stay = f"{s.n_apparent} molecule(s) stay at apparent E"
+        return f"corrections unavailable for {where}: {stay}", False
     if isinstance(result, _CHECKED_RESULTS) and (problem := result.problem()):
         return problem, False
     summary = getattr(result, "summary", None)

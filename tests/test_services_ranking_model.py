@@ -15,12 +15,14 @@ Qt-free. The rules under test:
 7. A reference names the version that the session loaded, a save is refused when the project's lock
    changed hands since the training rows were read, and a failed release is tried again (#1897).
 8. A load of the file that the user chose first releases a lock that this window left on it. When
-   that fails again, the reason names no other session (#2529).
+   that fails again, the reason names no other session (#2529). A refused load gives back a
+   session whose release failed, and a take that fails after the release is tried again (#2580).
 """
 
 from __future__ import annotations
 
 import pickle
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -982,6 +984,113 @@ def test_a_load_first_releases_the_lock_that_the_old_session_left(
         new.close()
         old.close()
     assert lock.read_lock(path) is None
+
+
+@contextmanager
+def _share_away(monkeypatch, name: str):
+    """Make ``tether.project.lock.<name>`` raise ``OSError`` inside the block."""
+    from tether.project import lock
+
+    def refused(*args, **kwargs):
+        raise OSError("the share is away")
+
+    with monkeypatch.context() as away:
+        away.setattr(lock, name, refused)
+        yield
+
+
+@pytest.mark.parametrize("why", ["unreadable", "condition", "features"])
+def test_a_refused_load_gives_back_the_lock_that_it_could_not_release(
+    tmp_path, monkeypatch, why
+) -> None:
+    from types import SimpleNamespace
+
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    cid = "another" if why == "condition" else _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    if why == "unreadable":
+        path.write_bytes(b"not a model")
+    read = SimpleNamespace(feature_names=("x",)) if why == "features" else None
+    reason = {
+        "unreadable": "cannot be read",
+        "condition": "is the model of condition",
+        "features": "cannot score this project",
+    }[why]
+
+    refused, problem = ranking.load_chosen_model(None, cid, path, read, writable=True)
+    assert refused is None and reason in problem  # nothing waits: the release worked
+    assert lock.read_lock(path) is None
+
+    with _share_away(monkeypatch, "release"):
+        refused, problem = ranking.load_chosen_model(None, cid, path, read, writable=True)
+    assert reason in problem
+    assert refused.release_pending and not refused.owner
+    assert lock.read_lock(path) is not None
+    refused.close()
+    assert not refused.release_pending and lock.read_lock(path) is None
+
+
+@pytest.mark.parametrize("then", ["taken", "named"])
+def test_a_take_that_fails_after_the_release_is_tried_again(tmp_path, monkeypatch, then) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    old = ranking.ModelSession.open(cid, path, trust_file=True)
+    with _share_away(monkeypatch, "release"):
+        old.close()
+
+    # The load releases the lock that `old` left, and the file system then fails.
+    with _share_away(monkeypatch, "acquire"):
+        first, problem = ranking.load_chosen_model(old, cid, path, None, writable=True)
+        assert problem is None and not old.release_pending
+        assert "cannot be taken: the share is away" in first.unavailable
+        assert first.take_pending
+        # The next load of the file goes on with it, and a further failure changes nothing.
+        new, problem = ranking.load_chosen_model(first, cid, path, None, writable=True)
+        assert problem is None and new.take_pending
+        assert not new.follow_release() and new.take_pending and not new.owner
+
+    taken = None
+    if then == "named":
+        kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+        taken = lock.acquire(path, identity=kim)
+    try:
+        assert new.follow_release() and not new.take_pending
+        assert new.owner is (then == "taken")
+        if then == "taken":
+            assert new.unavailable is None
+        else:
+            assert new.unavailable.startswith("kim@lab-2 holds the model's lock")
+        assert not new.follow_release()  # there is nothing left to do
+    finally:
+        new.close()
+        if taken is not None:
+            assert lock.release(path, taken)
+    assert lock.read_lock(path) is None
+
+
+def test_a_session_with_a_later_reason_does_not_take_the_lock(tmp_path, monkeypatch) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    old = ranking.ModelSession.open(cid, path, trust_file=True)
+    with _share_away(monkeypatch, "release"):
+        old.close()
+    with _share_away(monkeypatch, "acquire"):
+        new, _ = ranking.load_chosen_model(old, cid, path, None, writable=True)
+    assert new.take_pending
+    new.unavailable = "the project's lock was lost"
+    assert not new.take_pending and not new.follow_release()
+    assert not new.owner and lock.read_lock(path) is None
 
 
 def test_a_lock_that_another_session_took_is_not_released_again(tmp_path) -> None:

@@ -526,9 +526,11 @@ def run_vbfret(
         model fixture and the M0.5 parity target). The keys are
         ``"vbconhmm"`` and ``"ebhmm"`` (the population HMMs),
         ``"vbconhmm_modelselection"`` and ``"ebhmm_modelselection"`` (the same,
-        choosing the number of states), ``"vbgmm_vbhmm"`` (a VB-HMM seeded from
-        a vbGMM, choosing the number of states), ``"kmeans_vbhmm"`` (a VB-HMM
-        seeded from k-means), ``"vbgmm"`` (tMAVEN's plain variational-Bayes
+        choosing the number of states), ``"vbgmm_vbhmm"`` (a VB-HMM of each
+        trace, then a variational-Bayes Gaussian mixture of the idealized levels,
+        choosing the number of states of the mixture), ``"kmeans_vbhmm"`` (a VB-HMM of
+        each trace, then k-means of the idealized levels, with a fixed number of
+        states), ``"vbgmm"`` (tMAVEN's plain variational-Bayes
         Gaussian mixture, no HMM: its model has type ``"vb GMM"``) and
         ``"vbfret"`` (per-trace vbFRET: one VB-HMM per trace, each choosing its own
         number of states up to ``nstates``; the result is in

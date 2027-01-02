@@ -62,10 +62,8 @@ This surface is the `tether` console script (`[project.scripts]` → `tether.cli
 2. Examples are `--donor-side left`, `--window 21`, `--coloc-distance 3` and `--rms-gate 0.5`.
    Tether treats a changed default as a breaking change, not a small adjustment
    ([Why a changed default is a breaking change](#why-a-changed-default-is-a-breaking-change)).
-3. `1` means that the work failed: an `ExtractionError`, at least one movie that failed in a batch,
-   or at least one export that failed. `2` means a usage or configuration error. `3`, for
-   `tether batch` only, means that no movie failed but at least one requested stage was deferred.
-   `1` takes precedence over `3`. See [Exit codes](cli.md#exit-codes).
+3. The codes `0`, `1` and `2`, and `3` for `tether batch`, keep the meaning that
+   [Exit codes](cli.md#exit-codes) gives.
 
 **Sidecar carve-out.** Four `tether batch` options describe the
 [sidecar interface](#not-covered), which is explicitly *not* covered: `--sidecar-python`,
@@ -84,8 +82,7 @@ These parts of the command line are not covered:
   at the end of the `tether batch` report.
 - The field set of the `batch` JSONL structured log.
 
-The four exit codes above are covered, so a script can branch on them. `3` means "run this batch
-again later", not "these projects are complete".
+The four exit codes of note 3 are covered, so a script can branch on them.
 
 New optional flags and new subcommands can appear in a minor release. Nothing that exists today is
 removed before `2.0.0`.

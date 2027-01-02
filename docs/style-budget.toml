@@ -118,6 +118,13 @@ semicolons = 0
 long_paragraphs = 0
 retired = 0
 
+[pages."docs/how-to/import-deep-lasi.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
 [pages."docs/how-to/extract-traces.md"]
 kind = "procedure"
 long_share = 0.0
@@ -176,8 +183,8 @@ retired = 0
 
 [pages."docs/io/legacy-import.md"]
 kind = "procedure"
-long_share = 54.5
-semicolons = 13
+long_share = 0.0
+semicolons = 0
 long_paragraphs = 0
 retired = 0
 
@@ -211,8 +218,8 @@ retired = 0
 
 [pages."docs/ml/deep-classifier.md"]
 kind = "descriptive"
-long_share = 13.9
-semicolons = 2
+long_share = 0.0
+semicolons = 0
 long_paragraphs = 0
 retired = 0
 
@@ -393,6 +400,13 @@ retired = 0
 
 [pages."docs/maintainers/site-design.md"]
 kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/maintainers/demo-videos.md"]
+kind = "procedure"
 long_share = 0.0
 semicolons = 0
 long_paragraphs = 0

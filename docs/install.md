@@ -106,7 +106,8 @@ gh attestation verify Tether-1.0.0-rc3-Linux-x86_64.sh \
 
 In PowerShell, put the command on one line. Or end each continued line with a backtick
 (`` ` ``) instead of `\`. A genuine installer reports that verification succeeded. If it
-reports anything else, do not run the installer.
+reports anything else, do not run the installer. The attestation shows which build made the file.
+It does not show that the software is safe.
 
 ## 3. Run the installer
 
@@ -177,6 +178,11 @@ download is genuine.
 Signing would change more on macOS than on Windows. A signed and notarized macOS installer opens
 without the Gatekeeper block. To get there, every program inside the installer must also be
 signed. That work is still to be done.
+
+A code signature is also a different check from the attestation. It binds the file to whoever
+holds the signing certificate, so a change to the file breaks it. It does not say *which build*
+made the file. The attestation does: it binds the file to the repository, the workflow and the
+tag.
 
 A signed Windows installer shows a verified publisher
 name instead of *"Unknown publisher"*. But Microsoft says SmartScreen

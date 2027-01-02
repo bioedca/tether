@@ -34,6 +34,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.gui import screens
 from tether.gui.curation import (
     _ACTION_ORDER,
     RESERVED_KEYS,
@@ -55,7 +56,8 @@ def fit_to_table(dialog: QtWidgets.QDialog, table: QtWidgets.QTableWidget) -> Qt
     """Resize ``dialog`` so that ``table`` shows every row and column; return the new size.
 
     Qt opens a dialog at two thirds of the screen at most, so the size is set here (#1970). It
-    stops at the free area of the screen, where the table scrolls. The user can still resize it.
+    stops where the borders of the window reach the edge of the screen, where the table
+    scrolls. The user can still resize it.
     """
     from pyqtgraph.Qt import QtWidgets
 
@@ -68,11 +70,7 @@ def fit_to_table(dialog: QtWidgets.QDialog, table: QtWidgets.QTableWidget) -> Qt
     size = dialog.sizeHint()
     size.setWidth(size.width() + style.pixelMetric(metric.PM_ScrollBarExtent))
     size.setHeight(max(size.height(), dialog.heightForWidth(size.width())))
-    # Before the first show only the parent has a screen; the user can move the dialog after it.
-    placed = dialog if dialog.windowHandle() is not None else dialog.parentWidget() or dialog
-    free = placed.screen().availableSize()
-    free.setHeight(free.height() - style.pixelMetric(metric.PM_TitleBarHeight))
-    dialog.resize(size.boundedTo(free))
+    dialog.resize(size.boundedTo(screens.free_size(dialog)))
     return dialog.size()
 
 

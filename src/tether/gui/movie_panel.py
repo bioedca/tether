@@ -242,6 +242,34 @@ def _hide_idle_marker(layer, marker) -> None:
     follow()
 
 
+def _free_gl_objects(native, gl_context) -> None:
+    """Delete all that vispy made in the OpenGL context of ``native``, its canvas widget (#2430).
+
+    vispy deletes a texture with a command that the next draw runs, and a canvas that closes draws
+    no more. Nor does the end of the context free it, because Qt shares the contexts of an
+    application: a texture lives as long as any of them. So each closed viewer kept its image, in
+    the memory of the process or of the graphics card. A canvas that never drew has no context.
+
+    A framebuffer is the one kind that contexts do not share: it ends with the context that made
+    it, and in the new context of a viewer that floated its name can be a framebuffer of Qt.
+    """
+    from qtpy.QtGui import QOpenGLContext
+    from vispy.gloo.glir import GlirFrameBuffer
+
+    if not native.isValid():
+        return
+    native.makeCurrent()
+    if QOpenGLContext.currentContext() is None:
+        return
+    try:
+        gl_context.glir.clear()  # commands for a draw that will not come
+        parser = gl_context.shared.parser
+        made = list(parser._objects.items())
+        parser.parse([("DELETE", i) for i, ob in made if not isinstance(ob, GlirFrameBuffer)])
+    finally:
+        native.doneCurrent()
+
+
 def _to_rowcol(xy: np.ndarray) -> np.ndarray:
     """Convert ``(N, 2)`` ``[x, y]`` = ``[col, row]`` to napari ``(N, 2)`` ``[row, col]``.
 
@@ -1164,8 +1192,18 @@ class NapariMoviePanel:
         the canvas again at once with a new context. The programs, buffers and textures of vispy
         belong to the old one, so on macOS that draw ended the process. A canvas backend of vispy
         with no canvas ignores each draw, resize and input event. Calling this again does nothing.
+
+        The textures, buffers and programs of the canvas are deleted first, while its context is
+        still there: nothing deletes them later (#2430).
         """
-        self._qt_viewer.canvas.native._vispy_canvas = None
+        native = self._qt_viewer.canvas.native
+        canvas = native._vispy_canvas
+        if canvas is None:
+            return
+        try:
+            _free_gl_objects(native, canvas.context)
+        finally:
+            native._vispy_canvas = None
 
     def close(self) -> None:
         """Close the viewer and release its window (and the switcher, if built)."""
