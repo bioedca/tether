@@ -2606,6 +2606,10 @@ tether plot [-h] -o FILE [--format {pdf,svg,png}] [--data-csv] [--set SET] [--se
    its selection. When there is none, either becomes the one that has its own name. So for a
    condition in a condition group, give the series the name of the group.
 
+   A group can have the name that Tether gave the series, such as `WT` or `WT (2)`. If that group
+   has no molecule of the condition in this project, Tether refuses the series. To draw that group,
+   give it another name, freeze the set again, and give the series the same name.
+
    A version that an earlier Tether froze can have two series with that label. Tether then draws
    neither: freeze the set again. The command also stores a
    [result snapshot](reference/exports.md#a-figure-with-its-result-snapshot) in the project, so it

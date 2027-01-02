@@ -792,7 +792,8 @@ def _over_version(
             if not named:
                 named = parts.get(entry.label) or []
                 # The name of the condition, or that with the " (2)" of the window for a name in
-                # use, is not a choice of a person, so it gives no group of other molecules.
+                # use, gives no group of other molecules. A person can have typed that name, but
+                # the file does not say so, and a wrong figure is worse than a refusal.
                 given = re.fullmatch(re.escape(name) + r"( \(\d+\))?", entry.label)
                 if condition is not None and given:
                     wanted = (OWNER, condition)  # a figure reads the owner of the set only
@@ -803,9 +804,13 @@ def _over_version(
                     ]
         if not named:
             held = "" if condition is None else f" with the condition {condition!r}"
+            way = (
+                f". To draw the group {entry.label!r} without that condition, give the group "
+                "another name, freeze the set again, and give the series the same name"
+            )
             raise RequestRefused(
                 f"{called} has no series {entry.label!r}{held}; "
-                f"it has {', '.join(map(repr, parts))}"
+                f"it has {', '.join(map(repr, parts))}{way if entry.label in parts else ''}"
             )
         if len(named) > 1:
             raise RequestRefused(

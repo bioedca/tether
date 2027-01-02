@@ -576,8 +576,9 @@ def test_a_layer_by_condition_takes_no_group_that_lacks_its_condition(one, tmp_p
     # The window adds " (2)" to the name of a layer that another layer has, so that is no choice.
     for analysis_set, label in (("split", "WT"), ("second", "WT (2)")):
         said = f"no series '{label}' with the condition '{wild}'; it has 'other', '{label}'"
-        with pytest.raises(RequestRefused, match=re.escape(said)):
+        with pytest.raises(RequestRefused, match=re.escape(said)) as refused:
             _plot(_named(composition, label), out, analysis_set=analysis_set)
+        assert f"To draw the group '{label}'" in str(refused.value)  # a person can have typed it
     assert _files(out.parent) == {}
     # A name that a person gave the layer chooses the group with that name, as before.
     _freeze(one, "chosen", mutant=[mutant], other=[wild])
