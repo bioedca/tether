@@ -41,7 +41,7 @@ set, the GitHub social preview (1280 × 640), the larger installer images and th
 
 The maintainer approved the kit as the archive `tether-brand-kit.zip` (SHA-256
 `3e5f778351bae83831397d8d22d53b0d651193067788d6f2ff1d86858f4f8409`, 2026-11-10). With the
-versions above, `build.py` makes the 129 files of that archive again, byte for byte, with four
+versions above, `build.py` makes the 129 files of that archive again, byte for byte, with five
 deliberate changes:
 
 1. **The 16 px icon is fitted to the pixel grid.** At 16 px the curves of the tiny mark fall
@@ -65,6 +65,8 @@ deliberate changes:
    of the ink box of the full mark in the lockup. The pixel grid of the full mark is not part
    of its ink box. This adds two files to the kit, `lockup/tether-lockup-small-light.svg` and
    `lockup/tether-lockup-small-dark.svg`, so the kit has 131 files. No other file changes.
+5. **The comment at the top of `brand.css` names Zensical** (#1835), which builds the docs site
+   now. The rules of the file do not change.
 
 One more difference is in the copy step only, not in the kit: the SVGs in
 `docs/assets/brand/` that `docs/brand.md` shows get a `width` and a `height` (`PAGE_PX` in

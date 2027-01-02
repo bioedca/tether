@@ -4,8 +4,9 @@
 
 ``docs/maintainers/architecture.md`` is the contributor's map of the code. Its first section,
 "The parts", has one table row for each package. A map that leaves out a new package, or keeps
-a removed one, is wrong in a way ``mkdocs build --strict`` cannot see, so this module checks the
-table in both directions against the directories on disk:
+a removed one, is wrong in a way the docs build cannot see
+(``python scripts/docs_prebuild.py --build``, which runs ``zensical build --strict``), so this
+module checks the table in both directions against the directories on disk:
 
 * every package under ``src/tether/`` (a directory with an ``__init__.py``) has a row, and
 * every row names a package that exists.

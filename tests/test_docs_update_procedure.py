@@ -5,8 +5,9 @@
 ``docs/install.md`` tells a reader how to move to a newer release and how the opt-in update
 check (#248) looks. ``docs/packaging.md`` says what the updater's download check (#333) does,
 and ``docs/troubleshooting.md`` sends a reader whose project was written by a newer Tether to
-that section. A renamed menu item or a reworded notice renders as well as the real one under
-``mkdocs build --strict``, so this module pins the quotes to the source:
+that section. A renamed menu item or a reworded notice renders as well as the real one in the docs
+build (``python scripts/docs_prebuild.py --build``, which runs ``zensical build --strict``), so
+this module pins the quotes to the source:
 
 * every menu and button label the section quotes is a string literal of
   ``tether.gui.update_notice``;

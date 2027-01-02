@@ -4,8 +4,9 @@
 
 The README said extraction, curation, corrections, idealization and analysis were "all in the
 application today", and three pages described "an embedded napari movie panel" that the shell
-never embeds. ``mkdocs build --strict`` cannot see a false claim, so this module binds the
-claims that a code fact can decide.
+never embeds. The docs build (``python scripts/docs_prebuild.py --build``, which runs
+``zensical build --strict``) cannot see a false claim, so this module binds the claims that a
+code fact can decide.
 
 **The fact is what ``src/tether/gui`` imports**, read with :mod:`ast` and so without Qt: a
 feature the application does not import is not in the application. It is a proxy, not proof,

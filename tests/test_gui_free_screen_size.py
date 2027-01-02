@@ -8,6 +8,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -99,26 +100,43 @@ def test_windows_that_are_deleted_leave_no_dangling_screen(caller: str) -> None:
     assert done.stdout.split("\n")[0] == "no crash"
 
 
-@pytest.fixture
-def two_screens(monkeypatch):
-    """A large main screen, a small one on its right, and nothing below the small one."""
+def _desktop(monkeypatch, *areas: tuple[int, int, int, int], main: int) -> list[SimpleNamespace]:
+    """Give Qt one screen for each of ``areas``, with no taskbar, and name the main one."""
     from pyqtgraph.Qt import QtCore, QtGui
 
-    def _screen(*area: int) -> SimpleNamespace:
+    def _screen(area: tuple[int, int, int, int]) -> SimpleNamespace:
         place = QtCore.QRect(*area)
-        return SimpleNamespace(geometry=lambda: place, availableSize=place.size)
+        return SimpleNamespace(
+            geometry=lambda: place,
+            availableGeometry=lambda: place,
+            availableSize=place.size,
+            devicePixelRatio=lambda: 1.0,
+        )
 
-    large, small = _screen(0, 0, 1920, 1080), _screen(1920, 0, 1366, 768)
-    both = [large, small]
+    found = [_screen(area) for area in areas]
     application = QtGui.QGuiApplication
-    monkeypatch.setattr(application, "screens", staticmethod(lambda: both))
-    monkeypatch.setattr(application, "primaryScreen", staticmethod(lambda: large))
+    monkeypatch.setattr(application, "screens", staticmethod(lambda: found))
+    monkeypatch.setattr(application, "primaryScreen", staticmethod(lambda: found[main]))
     monkeypatch.setattr(
         application,
         "screenAt",
-        staticmethod(lambda point: next((s for s in both if s.geometry().contains(point)), None)),
+        staticmethod(lambda point: next((s for s in found if s.geometry().contains(point)), None)),
     )
+    return found
+
+
+@pytest.fixture
+def two_screens(monkeypatch):
+    """A large main screen, a small one on its right, and nothing below the small one."""
+    large, small = _desktop(monkeypatch, (0, 0, 1920, 1080), (1920, 0, 1366, 768), main=0)
     return SimpleNamespace(large=large, small=small)
+
+
+@pytest.fixture
+def main_on_the_right(monkeypatch):
+    """A screen at the corner (0, 0) of the desktop, and the larger main one on its right."""
+    corner, main = _desktop(monkeypatch, (0, 0, 1200, 1000), (1200, 0, 1600, 1100), main=1)
+    return SimpleNamespace(corner=corner, main=main)
 
 
 @pytest.mark.parametrize(
@@ -144,6 +162,64 @@ def test_the_screen_of_a_window(qtbot, monkeypatch, two_screens, place, wayland,
     inside = QtWidgets.QLabel(window)
     assert screens.screen_of(window) is getattr(two_screens, expected)
     assert screens.screen_of(inside) is getattr(two_screens, expected)
+
+
+@pytest.fixture
+def start(qtbot, tmp_path):
+    """Start Tether over one preferences file; every shell started is closed at the end."""
+    from tether.gui.shell import TetherShell
+
+    shells: list[TetherShell] = []
+
+    def _start() -> TetherShell:
+        shells.append(TetherShell(preferences_file=Path(tmp_path, "preferences.json")))
+        qtbot.addWidget(shells[-1].window)
+        return shells[-1]
+
+    yield _start
+    for shell in shells:
+        shell.close()
+
+
+def test_the_first_window_opens_in_the_middle_of_the_main_screen(start, main_on_the_right) -> None:
+    """It opened on the screen at the corner of the desktop (#2777)."""
+    from pyqtgraph.Qt import QtCore
+
+    window = start().window
+    frame = QtCore.QRect(window.pos(), window.size() + QtCore.QSize(*screens.FRAME_ROOM))
+    main = main_on_the_right.main.geometry()
+    assert main.contains(frame), (main, frame)
+    # In the middle, to a pixel.
+    assert (frame.center() - main.center()).manhattanLength() <= 2
+    # Sized for it: wider than the other screen has room for.
+    assert window.width() > main_on_the_right.corner.geometry().width()
+
+
+def test_a_stored_layout_puts_the_window_back_on_the_other_screen(start, main_on_the_right) -> None:
+    first = start()
+    first.show()
+    # Well inside the offscreen screen, so that restoreGeometry neither shrinks nor moves it.
+    first.window.resize(first.window.minimumSizeHint())
+    first.window.move(20, 60)
+    stored = first.window.geometry()
+    first.close()
+    assert main_on_the_right.corner.geometry().contains(stored)
+    assert start().window.geometry() == stored
+
+
+@pytest.mark.parametrize(("wayland", "expected"), [(False, "main"), (True, "corner")])
+def test_the_screen_of_a_window_that_has_no_place_yet(
+    qtbot, monkeypatch, main_on_the_right, wayland, expected
+) -> None:
+    """On Wayland the desktop chooses the screen, so Qt's own answer stays (#2290)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    monkeypatch.setattr(screens, "on_wayland", lambda: wayland)
+    window = QtWidgets.QMainWindow()
+    qtbot.addWidget(window)
+    assert screens.screen_of(window) is getattr(main_on_the_right, expected)
+    window.move(0, 0)
+    assert screens.screen_of(window) is main_on_the_right.corner
 
 
 def test_a_dialog_takes_the_free_size_of_its_parents_screen(qtbot, two_screens) -> None:

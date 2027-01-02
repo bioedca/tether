@@ -799,3 +799,19 @@ def test_the_page_alone_opens_no_trace(page) -> None:
     page.set_plot(E_HISTOGRAM)
     page.drill.show_button.click()
     assert page.drill.open_button.isHidden() and not page.drill.open_selected()
+
+
+def test_the_page_leaves_no_layout_item_to_the_garbage_collector(page) -> None:
+    """PySide6 would delete such an item while the layout still uses it (#2749)."""
+    import gc
+
+    from pyqtgraph.Qt import QtWidgets
+
+    scroll, drill = _scroll(page), page.drill
+    scroll.follow()
+    drill.fit(scroll.viewport().width())
+    for layout in (scroll.widget().layout(), drill._field_row, drill._list_row):
+        # A layout refers to the Python object of each item that was read from it, and to those
+        # that ``addLayout`` read from a layout inside it, which are not its own.
+        read = [one for one in gc.get_referents(layout) if isinstance(one, QtWidgets.QWidgetItem)]
+        assert not [item for item in read if layout.indexOf(item.widget()) >= 0]

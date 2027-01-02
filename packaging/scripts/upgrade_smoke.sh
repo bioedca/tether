@@ -177,12 +177,18 @@ report "#### In-app hand-off ($version over $version)"
 
 handoff() {
   # $1: the installer timeout in seconds. Waits up to 40 minutes for the result line, and
-  # prints only that line (MSYS2_ARG_CONV_EXCL is "*" on Windows, so /F stays /F).
+  # prints only that line (MSYS2_ARG_CONV_EXCL is "*" on Windows, so /F stays /F). The
+  # helper starts Tether again right after it wrote the line, and Tether removes the file
+  # when it shows the report. So look often, and read the line at once (issue #2639).
+  local line="" found=""
   rm -f "$result_u"
   "$py" packaging/scripts/handoff_smoke.py --installer "$installer_arg" --prefix "$prefix" \
     --version "$version" --result "$result" --install-timeout "$1" >&2
-  for _ in $(seq 1 480); do [ -f "$result_u" ] && break; sleep 5; done
-  test -f "$result_u" || { echo "the update helper wrote no result in 40 minutes"; exit 1; }
+  for _ in $(seq 1 4800); do
+    if [ -f "$result_u" ] && line="$(tr -d '\r' < "$result_u")"; then found=1; break; fi
+    sleep 0.5
+  done
+  test -n "$found" || { echo "the update helper wrote no result in 40 minutes" >&2; exit 1; }
   # The helper starts Tether again when it is done. A runner has nobody to close it, and on
   # Windows a running copy would keep the next leg from moving the folder aside.
   sleep 10
@@ -193,7 +199,7 @@ handoff() {
   else
     pkill -f "$prefix/envs/tether/bin/" > /dev/null 2>&1 || true
   fi
-  tr -d '\r' < "$result_u"
+  printf '%s\n' "$line"
 }
 
 line="$(handoff 3600)"

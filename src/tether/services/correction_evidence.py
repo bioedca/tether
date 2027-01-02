@@ -917,13 +917,16 @@ def write_report(
     as ``factor``, so the report names it ([`report_dict`][]). Raises ``ValueError`` for an
     unknown kind.
     """
+    from tether.services.plots import matplotlib_defaults  # noqa: PLC0415
+
     evidence = _evidence(path, kind)
     report = _as_dict(path, kind, evidence, factor)
     target = Path(json_path)
     png = target.with_suffix(".png")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    _draw(report, evidence, png)
+    with matplotlib_defaults():  # no matplotlibrc file changes the PNG (#2701)
+        _draw(report, evidence, png)
     return [target, png]
 
 

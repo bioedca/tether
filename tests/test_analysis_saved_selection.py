@@ -39,9 +39,10 @@ from tether.analysis.saved_selection import (  # noqa: E402
     select_molecules,
 )
 from tether.analysis.selection import MoleculeSelection, resolve_selection  # noqa: E402
-from tether.io.filename import parse_filename  # noqa: E402
+from tether.io.filename import ConditionKey, parse_filename  # noqa: E402
 from tether.io.schema import MOLECULES_DTYPE, TABLE, create_project  # noqa: E402
 from tether.project import Project  # noqa: E402
+from tether.project.conditions import condition_labels, register_condition  # noqa: E402
 
 _FILE_A10 = "Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif"
 _FILE_A11 = "Bla_UCKOPSB_T-box_35pM_tRNA_600nM_011.tif"
@@ -156,9 +157,10 @@ def test_presets_split_by_the_query_results_own_grouping(
     presets = preset_selections(path, by)
     expected = getattr(ta.query_molecules(path), method)()
 
-    assert {p.name: p.molecule_keys for p in presets} == expected
-    assert [p.name for p in presets] == list(expected)  # first-seen order
-    assert all(p.filter.group == (by, p.name) for p in presets)
+    assert {p.filter.group[1]: p.molecule_keys for p in presets} == expected
+    assert [p.filter.group for p in presets] == [(by, value) for value in expected]  # in order
+    names = condition_labels(path) if by == "condition" else {}
+    assert [p.name for p in presets] == [names.get(value, value) for value in expected]
     # Running a preset's whole filter again gives back that preset, not the base query.
     assert all(p.filter.run(path) == p.molecule_keys for p in presets)
 
@@ -168,6 +170,33 @@ def test_presets_apply_the_filter_before_grouping(tmp_path: Path) -> None:
     presets = preset_selections(path, "movie", condition_ids=[_CID_A])
     assert {p.name: p.molecule_keys for p in presets} == {"m10": ("k0", "k1"), "m11": ("k2",)}
     assert all(p.filter.condition_ids == (_CID_A,) for p in presets)
+
+
+def test_a_condition_preset_has_the_label_of_its_condition(tmp_path: Path) -> None:
+    # #2640: the name was the id. Two conditions of one construct get different labels, and a
+    # condition whose label is blank keeps its id, because a selection needs a name.
+    path = _project(tmp_path)
+    keys = [ConditionKey(construct_variant="WT", ligand=ligand) for ligand in ("Mg", "Ca")]
+    keys.append(ConditionKey(construct_variant=" "))
+    for key in keys:
+        register_condition(path, key)
+    ids = [key.condition_id() for key in keys]
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE]
+        rows = table[:]
+        rows["condition_id"] = [*ids, _CID_B]
+        table[:] = rows
+    labels = condition_labels(path)
+    presets = preset_selections(path, "condition")
+    assert [p.name for p in presets] == ["WT Mg", "WT Ca", ids[2], labels[_CID_B]]
+    assert labels[_CID_B] != _CID_B
+    assert [p.filter.group for p in presets] == [("condition", c) for c in (*ids, _CID_B)]
+    # The label is that of the whole project, also when the query leaves the other one out.
+    [one] = preset_selections(path, "condition", condition_ids=[ids[0]])
+    assert one.name == "WT Mg"
+    # A saved selection finds its molecules by the id, whatever its name is.
+    saved = SavedSelection.from_dict(json.loads(json.dumps(presets[1].to_dict())))
+    assert saved.filter.run(path) == saved.molecule_keys == ("k1",)
 
 
 def test_a_movie_less_group_gets_a_name_and_keeps_its_empty_value(tmp_path: Path) -> None:

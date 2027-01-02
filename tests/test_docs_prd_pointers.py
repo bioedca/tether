@@ -3,10 +3,10 @@
 """No published page points a reader at ``docs/PRD.md``, which the site does not serve.
 
 ``mkdocs.yml`` lists ``PRD.md`` under ``exclude_docs``, so **every in-site link to it is dead by
-construction** — and ``mkdocs build --strict`` cannot see the failure, because a bare-text mention
-is not a link and an absolute URL always "resolves". Four published pages carried such pointers when
-#188 was filed, including an ADR record, which builds under ``not_in_nav`` and is therefore live on
-the site.
+construction** — and the docs build (``python scripts/docs_prebuild.py --build``, which runs
+``zensical build --strict``) cannot see the failure, because a bare-text mention is not a link and
+an absolute URL always "resolves". Four published pages carried such pointers when #188 was filed,
+including an ADR record, which builds under ``not_in_nav`` and is therefore live on the site.
 
 Dependency-free and stdlib-only: it reads Markdown as text and parses ``mkdocs.yml`` with the
 ``yaml`` already required by ``tests/test_issue_forms.py``, so it runs on the base 3-OS ``test``
@@ -108,7 +108,7 @@ def test_no_published_page_points_at_the_unserved_prd() -> None:
         if (lines := _unresolved_mentions(page.read_text(encoding="utf-8")))
     }
     assert not offenders, (
-        "these published pages point at docs/PRD.md, which mkdocs excludes from the site, in a "
+        "these published pages point at docs/PRD.md, which mkdocs.yml excludes from the site, in a "
         f"form the reader cannot follow; use {BLOB_URL}: {offenders}"
     )
 

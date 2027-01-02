@@ -1511,6 +1511,32 @@ def _choose(section, title, item) -> None:
     chosen.trigger()
 
 
+def test_a_layer_by_condition_has_the_label_of_the_condition(section, labelled) -> None:
+    import h5py
+
+    from tether.io.filename import ConditionKey
+    from tether.project.conditions import register_condition
+
+    path, keys = labelled
+    wanted = [ConditionKey(construct_variant="WT", ligand=ligand) for ligand in ("Mg", "K & Ca")]
+    for key in wanted:
+        register_condition(path, key)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules/table"][:]
+        for i in range(len(keys)):
+            table["condition_id"][i] = wanted[i // 2].condition_id()
+        f["molecules/table"][:] = table
+    _open(section, path)
+    # A menu reads a lone "&" as a mnemonic, so the text of the entry has two (#2640).
+    assert _submenu(section, "By condition") == ["WT Mg (2)", "WT K && Ca (2)"]
+    _choose(section, "By condition", "WT K && Ca (2)")
+    (series,) = section.series
+    assert section.series_labels == [series.selection.name] == ["WT K & Ca"]
+    assert section.layers.item(0).text() == "WT K & Ca"
+    assert series.selection.filter.group == ("condition", wanted[1].condition_id())
+    assert sorted(series.selection.molecule_keys) == sorted(keys[2:])
+
+
 @pytest.mark.parametrize(
     ("title", "item", "members"),
     [

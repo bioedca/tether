@@ -836,18 +836,11 @@ def _draw_evidence(axes: Any, evidence: BeadEvidence) -> None:
     )
 
 
-def _write_report(
-    asset: MapAsset,
-    map_sha256: str,
-    name: str,
-    evidence: BeadEvidence,
-    json_path: Path,
-    png_path: Path,
+def _draw_report(
+    asset: MapAsset, summary: dict[str, Any], name: str, evidence: BeadEvidence, png_path: Path
 ) -> None:
-    """Write the map's JSON report and its PNG: the pairs on the bead image, and residuals."""
+    """Draw the PNG of the map's report: the pairs on the bead image, and residuals."""
     from matplotlib.figure import Figure  # noqa: PLC0415
-
-    summary = map_summary(asset)
 
     figure = Figure(figsize=(9.0, 4.2), dpi=150)
     left, right = figure.subplots(1, 2, width_ratios=(2, 1))
@@ -868,6 +861,22 @@ def _write_report(
     right.tick_params(labelsize=7)
     figure.tight_layout()
     figure.savefig(png_path, format="png", metadata={"Software": None})
+
+
+def _write_report(
+    asset: MapAsset,
+    map_sha256: str,
+    name: str,
+    evidence: BeadEvidence,
+    json_path: Path,
+    png_path: Path,
+) -> None:
+    """Write the map's JSON report and its PNG."""
+    from tether.services.plots import matplotlib_defaults  # noqa: PLC0415
+
+    summary = map_summary(asset)
+    with matplotlib_defaults():  # no matplotlibrc file changes the PNG (#2701)
+        _draw_report(asset, summary, name, evidence, png_path)
     # The JSON names the map and the PNG by their bytes, so the three are one generation.
     data = {
         "report": "tether-map",

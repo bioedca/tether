@@ -624,6 +624,55 @@ def _no_page_is_freed_off_the_main_thread():
     _collect_on_this_thread()
 
 
+#: Drops plots with the collector in the order that crashed (#2483): a pass over the young
+#: objects falls just before a plot makes its layout object of the class argv[1], so the next
+#: full pass clears that object before the widget or the layout that still points at it.
+_DROP_PLOTS = """
+import gc, sys, weakref
+import pyqtgraph as pg
+from pyqtgraph.Qt import QtWidgets
+from tether.gui.app import install_layout_guard, make_application
+
+app = make_application()
+if sys.argv[2] == "guarded":
+    install_layout_guard()
+    install_layout_guard()
+made = getattr(QtWidgets, sys.argv[1])
+
+def make(*args):
+    gc.collect(0)
+    return made(*args)
+
+setattr(QtWidgets, sys.argv[1], make)
+gc.collect()
+gc.disable()
+dropped = []
+for _ in range(5):
+    plot = pg.PlotItem()
+    plot.itself = plot
+    dropped += [weakref.ref(plot), weakref.ref(plot.layout), weakref.ref(plot.ctrl.gridLayout_4)]
+    del plot
+    gc.collect()
+print("alive", sum(one() is not None for one in dropped))
+"""
+
+
+@needs_qt
+@pytest.mark.parametrize("kind", ["QSpacerItem", "QGraphicsGridLayout"])
+def test_a_dropped_plot_frees_no_layout_that_qt_still_uses(kind: str) -> None:
+    """The crash of #2483, in a process of its own, because it ends the process."""
+    import subprocess
+    import sys
+
+    done = subprocess.run(
+        [sys.executable, "-c", _DROP_PLOTS, kind, "guarded"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert (done.returncode, done.stdout.split()) == (0, ["alive", "0"]), done.stderr
+
+
 @pytest.fixture
 def page(qtbot):
     messages: list[str] = []
@@ -1528,6 +1577,33 @@ def test_the_real_viewer_shows_the_overlays_as_napari_layers(qtbot, tmp_path) ->
         assert panel.active_index == 1
         residuals = overlay[_RESIDUALS]
         np.testing.assert_allclose(panel.acceptor_layer.data, residuals.acceptor_xy[:, ::-1])
+
+        # A preview that is refused, cancelled or failed leaves an empty canvas, not napari's
+        # welcome screen with its shortcuts (#2648), and the next preview shows its movie.
+        qt_viewer = panel.viewer.window._qt_viewer
+
+        def refused() -> None:
+            section.set_field("window", "20")
+            assert section.preview() is False
+            section.set_field("window", "21")
+
+        def cancelled() -> None:
+            assert section.preview() is True
+            assert section.cancel_preview() is True
+
+        def failed() -> None:
+            section.set_movie(tmp_path / "missing.tif")
+            assert section.preview() is True
+            _wait(qtbot, section)
+            section.set_movie(tmp_path / "movie.tif")
+
+        for ends_without_a_movie in (refused, cancelled, failed):
+            ends_without_a_movie()
+            assert panel.n_movies == 0, ends_without_a_movie.__name__
+            assert qt_viewer._welcome_widget.currentWidget() is qt_viewer.canvas.native
+            assert section.preview() is True
+            _wait(qtbot, section)
+            assert panel.n_movies == 2, ends_without_a_movie.__name__
     finally:
         section.close()
 

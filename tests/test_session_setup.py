@@ -402,6 +402,39 @@ def test_2_it_is_released_and_the_widget_is_not():
     assert again.text(QtGui.QAccessible.Text.Name) == "Fit"
 """
 
+_ITEMS_LEFT_BEHIND = """
+import shiboken6
+from PySide6 import QtWidgets
+
+APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+KEPT, MADE_HERE, MADE_BY_QT = [], [], []
+
+
+def test_1_keeps_a_row_a_cell_and_a_branch_that_qt_made_and_a_row_of_its_own():
+    rows, tree = QtWidgets.QListWidget(), QtWidgets.QTreeWidget()
+    cells = QtWidgets.QTableWidget(1, 1)
+    rows.addItem("made by Qt")
+    rows.addItem(QtWidgets.QListWidgetItem("made here"))
+    cells.setHorizontalHeaderLabels(["made by Qt"])
+    tree.setHeaderLabel("made by Qt")
+    KEPT.extend([rows, cells, tree])
+    MADE_HERE.append(rows.item(1))
+    MADE_BY_QT.extend([rows.item(0), cells.horizontalHeaderItem(0), tree.headerItem()])
+    assert all(shiboken6.isValid(kept) for kept in MADE_HERE + MADE_BY_QT)
+
+
+def test_2_those_of_qt_are_released_and_the_row_made_here_is_not():
+    assert [shiboken6.isValid(kept) for kept in MADE_BY_QT] == [False, False, False]
+    assert all(shiboken6.isValid(kept) for kept in KEPT + MADE_HERE)
+    rows, cells, tree = KEPT
+    again = [rows.item(0).text(), cells.horizontalHeaderItem(0).text(), tree.headerItem().text(0)]
+    assert again == ["made by Qt"] * 3
+    assert rows.item(1) is MADE_HERE[0]
+    # PySide6 is told when Qt deletes the row that Python made, so that one can stay.
+    shiboken6.delete(rows)
+    assert not shiboken6.isValid(MADE_HERE[0])
+"""
+
 _A_HIDDEN_WINDOW_WITH_THE_FOCUS = """
 import shiboken6
 from PySide6 import QtWidgets
@@ -563,6 +596,14 @@ def test_a_widget_that_a_test_scheduled_for_deletion_is_gone_for_the_next_test(t
 def test_an_accessibility_object_that_a_test_kept_is_released(tmp_path) -> None:
     """Else Qt can put a new widget at its address, and PySide6 returns the old object (#2359)."""
     proc = _run(tmp_path, _AN_ACCESSIBILITY_OBJECT_LEFT_BEHIND)
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "2 passed" in proc.stdout
+
+
+@pytest.mark.gui
+def test_an_item_of_a_list_that_qt_made_and_a_test_kept_is_released(tmp_path) -> None:
+    """Else Qt can put a new widget at its address, and PySide6 returns the old item (#2795)."""
+    proc = _run(tmp_path, _ITEMS_LEFT_BEHIND)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "2 passed" in proc.stdout
 

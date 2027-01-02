@@ -12,7 +12,8 @@ The tests check:
 * one composition is drawn for another project: each series is its filter, run there. A series
   with no filter, and a series that a project cannot give, are errors, and so is a layer of a
   plot of a model that curation leaves with no molecule (#2656);
-* a frozen version of an analysis set gives the series, and the project gets a result snapshot;
+* a frozen version of an analysis set gives the series, and the project gets a result snapshot. A
+  layer that was added by condition finds its series by the id of the condition (#2640);
 * the command says how many molecules of the set are in other projects, whatever the footer is, and
   refuses a series that has none in the drawn project (#2623);
 * the files of an earlier figure of the same name stay, and the command names them;
@@ -26,6 +27,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -39,9 +41,11 @@ from tether import cli_plot
 from tether.analysis import population_dwell_times
 from tether.analysis.saved_selection import SavedSelection
 from tether.cli import main
+from tether.io.filename import ConditionKey
 from tether.project import Project
 from tether.project import analysis_sets as sets
 from tether.project import snapshots as snap
+from tether.project.conditions import register_condition
 from tether.project.correction_states import Actor, AnalysisMode
 from tether.project.labels import CurationLabel
 from tether.services import CommandFailed, PlotRequest, RequestRefused, SaveCompositionRequest, run
@@ -542,6 +546,95 @@ def test_a_set_a_version_or_a_series_that_does_not_exist_is_refused(with_set, tm
     assert snap.read_result_snapshots(with_set) == []
 
 
+def _label(project: Path, condition: str, construct: str) -> str:
+    """Give the molecules of ``condition`` the condition of ``construct``; return its new id."""
+    key = ConditionKey(construct_variant=construct)
+    register_condition(project, key)
+    with h5py.File(project, "r+") as f:
+        table = f["molecules/table"][:]
+        table["condition_id"][table["condition_id"] == condition.encode()] = key.condition_id()
+        f["molecules/table"][:] = table
+    return key.condition_id()
+
+
+def _freeze(project: Path, name: str, **groups) -> None:
+    """Freeze a version of the set ``name`` with the six molecules of ``project``."""
+    me, owner = Actor.person("A. Curator"), Project.open(project)
+    members = {sets.OWNER: tuple(f"one-{i}" for i in range(6))}
+    named = {group: tuple((sets.OWNER, c) for c in held) for group, held in groups.items()}
+    made = sets.AnalysisSetDefinition(name, AnalysisMode.APPARENT, members, groups=named)
+    with owner.write_lock():
+        sets.freeze_analysis_set(owner, sets.save_analysis_set(owner, made, me).set_id, me)
+
+
+@pytest.mark.parametrize("saved", ["before", "after"])
+def test_a_layer_by_condition_finds_its_series_of_a_version(one, tmp_path, saved) -> None:
+    # #2640: a series of a version has the id of the condition in its label.
+    wild, mutant = _label(one, "a", "WT"), _label(one, "b", "G7A")
+    _freeze(one, "set")
+    composition = Path(_saved(one, series=(f"condition={mutant}", f"condition={wild}")))
+    record = json.loads(composition.read_text(encoding="utf-8"))
+    names = ["G7A", "WT"]
+    assert [s["label"] for s in record["series"]] == names
+    if saved == "before":  # the name of the layer and of its selection was the id
+        names = [mutant, wild]
+        for entry, name in zip(record["series"], names, strict=True):
+            entry["label"] = entry["selection"]["name"] = name
+        composition.write_text(json.dumps(record), encoding="utf-8")
+    result = _plot(str(composition), tmp_path / "out" / "fig.svg", analysis_set="set")
+    drawn = [(e.label, len(e.molecule_ids)) for e in result.outcome.molecules]
+    assert drawn == [(names[0], 2), (names[1], 4)]
+
+
+def _named(composition: str, label: str) -> str:
+    """Give the one layer of the file ``composition`` the name ``label``."""
+    record = json.loads(Path(composition).read_text(encoding="utf-8"))
+    record["series"][0]["label"] = label
+    Path(composition).write_text(json.dumps(record), encoding="utf-8")
+    return composition
+
+
+def test_a_layer_by_condition_takes_no_group_that_lacks_its_condition(one, tmp_path) -> None:
+    wild, mutant = _label(one, "a", "WT"), _label(one, "b", "G7A")
+    composition = _saved(one, series=(f"condition={wild}",))
+    _freeze(one, "split", **{"WT": [mutant], "other": [wild]})
+    _freeze(one, "second", **{"WT (2)": [mutant], "other": [wild]})
+    out = tmp_path / "out" / "fig.svg"
+    # The window adds " (2)" to the name of a layer that another layer has, so that is no choice.
+    for analysis_set, label in (("split", "WT"), ("second", "WT (2)")):
+        said = f"no series '{label}' with the condition '{wild}'; it has 'other', '{label}'"
+        with pytest.raises(RequestRefused, match=re.escape(said)) as refused:
+            _plot(_named(composition, label), out, analysis_set=analysis_set)
+        assert f"To draw the group '{label}'" in str(refused.value)  # a person can have typed it
+    assert _files(out.parent) == {}
+    # A name that a person gave the layer chooses the group with that name, as before.
+    _freeze(one, "chosen", mutant=[mutant], other=[wild])
+    _plot(_named(composition, "mutant"), tmp_path / "named" / "fig.svg", analysis_set="chosen")
+    _named(composition, "WT")
+    # A group with the name of the layer is its series when it holds the condition.
+    _freeze(one, "pooled", WT=[wild, mutant])
+    result = _plot(composition, out, analysis_set="pooled")
+    assert [len(e.molecule_ids) for e in result.outcome.molecules] == [6]
+
+
+def test_a_condition_of_another_project_gives_no_group_to_a_layer(one, tmp_path) -> None:
+    # The group "WT" holds the condition in the linked project only, and a figure reads the owner.
+    wild, mutant = _label(one, "a", "WT"), _label(one, "b", "G7A")
+    two = _store(tmp_path / "two", "two", "aac")
+    assert _label(two, "a", "WT") == wild
+    me, owner = Actor.person("A. Curator"), Project.open(one)
+    with owner.write_lock():
+        ref = sets.link_project(owner, two)
+        members = {sets.OWNER: tuple(f"one-{i}" for i in range(6)), ref: ("two-0", "two-1")}
+        groups = {"WT": ((ref, wild), (sets.OWNER, mutant)), "other": ((sets.OWNER, wild),)}
+        made = sets.AnalysisSetDefinition("set", AnalysisMode.APPARENT, members, groups=groups)
+        sets.freeze_analysis_set(owner, sets.save_analysis_set(owner, made, me).set_id, me)
+    out = tmp_path / "out" / "fig.svg"
+    with pytest.raises(RequestRefused, match=f"no series 'WT' with the condition '{wild}'"):
+        _plot(_saved(one, series=(f"condition={wild}",)), out, analysis_set="set")
+    assert _files(out.parent) == {}
+
+
 def test_a_label_of_two_series_of_a_version_is_refused(one, tmp_path, capsys, monkeypatch) -> None:
     me = Actor.person("A. Curator")
     keys = tuple(f"one-{i}" for i in range(6))
@@ -886,6 +979,8 @@ def test_the_window_names_the_files_of_an_earlier_figure_that_stay(
 ) -> None:
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.gui.analysis_section import FigureExportDialog
+
     out = tmp_path / "out"
     out.mkdir()
     assert main(["plot", _saved(one), "-o", str(out / "fig.pdf"), "--data-csv"]) == 0
@@ -895,9 +990,7 @@ def test_the_window_names_the_files_of_an_earlier_figure_that_stay(
     section.set_project(one)
     assert section.open_composition(_saved(one, STATES_PLOT)) is not None
     asked, answers = [], [getattr(QtWidgets.QMessageBox.StandardButton, a) for a in ("No", "Yes")]
-    monkeypatch.setattr(
-        QtWidgets.QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(out / "fig"), "")
-    )
+    monkeypatch.setattr(FigureExportDialog, "ask", lambda _dialog: (out / "fig", False))
     monkeypatch.setattr(
         QtWidgets.QMessageBox, "question", lambda *a: asked.append(a[2]) or answers[len(asked) - 1]
     )
