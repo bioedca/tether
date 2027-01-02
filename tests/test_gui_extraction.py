@@ -624,6 +624,55 @@ def _no_page_is_freed_off_the_main_thread():
     _collect_on_this_thread()
 
 
+#: Drops plots with the collector in the order that crashed (#2483): a pass over the young
+#: objects falls just before a plot makes its layout object of the class argv[1], so the next
+#: full pass clears that object before the widget or the layout that still points at it.
+_DROP_PLOTS = """
+import gc, sys, weakref
+import pyqtgraph as pg
+from pyqtgraph.Qt import QtWidgets
+from tether.gui.app import install_layout_guard, make_application
+
+app = make_application()
+if sys.argv[2] == "guarded":
+    install_layout_guard()
+    install_layout_guard()
+made = getattr(QtWidgets, sys.argv[1])
+
+def make(*args):
+    gc.collect(0)
+    return made(*args)
+
+setattr(QtWidgets, sys.argv[1], make)
+gc.collect()
+gc.disable()
+dropped = []
+for _ in range(5):
+    plot = pg.PlotItem()
+    plot.itself = plot
+    dropped += [weakref.ref(plot), weakref.ref(plot.layout), weakref.ref(plot.ctrl.gridLayout_4)]
+    del plot
+    gc.collect()
+print("alive", sum(one() is not None for one in dropped))
+"""
+
+
+@needs_qt
+@pytest.mark.parametrize("kind", ["QSpacerItem", "QGraphicsGridLayout"])
+def test_a_dropped_plot_frees_no_layout_that_qt_still_uses(kind: str) -> None:
+    """The crash of #2483, in a process of its own, because it ends the process."""
+    import subprocess
+    import sys
+
+    done = subprocess.run(
+        [sys.executable, "-c", _DROP_PLOTS, kind, "guarded"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert (done.returncode, done.stdout.split()) == (0, ["alive", "0"]), done.stderr
+
+
 @pytest.fixture
 def page(qtbot):
     messages: list[str] = []
