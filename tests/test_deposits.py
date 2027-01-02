@@ -13,7 +13,7 @@ The acceptance criteria of #957, one test or more each:
 * the citation text of the data set can be read from the record.
 
 And from #1996: a write that started under one lock session stores nothing when that session
-ended before the replace.
+ended before the replace. From #2482: an approval that another thread records beside a write stays.
 
 Headless, and no test reaches the network: the drafts and publications are the dataclasses
 of the Zenodo client, made by hand. Each test reads the project file back.
@@ -25,6 +25,8 @@ import hashlib
 import json
 import os
 import shutil
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -42,6 +44,8 @@ from tether.io.schema import (  # noqa: E402
 from tether.project import (  # noqa: E402
     Project,
     _guarded_publish,
+    approvals,
+    correction_states,
     lock,
 )
 from tether.project import deposits as dp  # noqa: E402
@@ -94,6 +98,58 @@ def _publish(project: Project, deposit_id: int = 101, **kwargs: object) -> dp.De
         creators=AUTHORS,
         publication_date="2026-12-12",
     )
+
+
+class ApprovalBeside:
+    """Another thread that records one approval while a staged write of ``project`` runs (#2482).
+
+    ``project`` holds the writer lock. Each wait has a limit, so no failure hangs the test.
+    """
+
+    def __init__(self, project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+        report = project.path.with_name("map.json")
+        report.write_text("{}", encoding="utf-8")
+        self._path = project.path
+        self._waits = threading.Event()  # the approval found the transition lock taken
+        self._thread = threading.Thread(
+            target=approvals.record_approval,
+            args=(project,),
+            kwargs={
+                "step": "map.accept",
+                "subject": "map-0",
+                "by": "person",
+                "actor": "B",
+                "report": report,
+            },
+            daemon=True,
+        )
+        transition_lock = correction_states._transition_lock
+
+        def look_first(path: Path) -> object:
+            lock = transition_lock(path)
+            if threading.current_thread() is self._thread:
+                if lock.acquire(blocking=False):
+                    lock.release()
+                else:
+                    self._waits.set()
+            return lock
+
+        monkeypatch.setattr(correction_states, "_transition_lock", look_first)
+
+    def record(self) -> None:
+        """Start it in the middle of the write, until it waits for the write or has returned."""
+        self._thread.start()
+        deadline = time.monotonic() + 30
+        while self._thread.is_alive() and time.monotonic() < deadline:
+            if self._waits.wait(0.01):
+                break
+
+    def assert_kept(self) -> None:
+        """The approval waited for the write, and the project that it published holds it."""
+        self._thread.join(timeout=30)
+        assert not self._thread.is_alive()
+        assert [a.subject for a in approvals.read_approvals(self._path)] == ["map-0"]
+        assert self._waits.is_set()
 
 
 # --- the table ------------------------------------------------------------------------------
@@ -439,3 +495,14 @@ def test_a_sandbox_deposit_is_marked_and_never_a_publication(project: Project) -
         ("sandbox", False),
         ("production", True),
     ]
+
+
+# --- a write beside another thread (#2482) ----------------------------------------------------
+
+
+def test_an_approval_that_another_thread_records_during_a_deposit_write_stays(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    beside = ApprovalBeside(project, monkeypatch)
+    dp._write(project, lambda _table: beside.record())
+    beside.assert_kept()

@@ -155,6 +155,7 @@ def test_every_dialog_of_the_gui_has_a_guide() -> None:
     # Every module that builds a dialog is read, so a new one cannot slip past.
     assert {module for module, _ in titles} >= {
         "about",
+        "analysis_section",
         "category_editor",
         "conditions",
         "corrections",

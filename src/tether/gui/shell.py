@@ -4412,7 +4412,8 @@ class TetherShell:
 
         It follows the scores, so it is true at opening and after a load or a retrain, which
         leaves the open movie as it was (#2440): a movie with rows that its condition's model
-        can score and did not score is named as kept.
+        can score and did not score is named as kept. The scores of a model that its condition
+        dropped with its file stay, and the text says that no model is loaded for them (#2455).
         """
         from tether.services.ranking_reject import condition_model_identity
 
@@ -4432,8 +4433,20 @@ class TetherShell:
             others.discard(name)
             left = (r for r in own if fit.model_by_row.get(r) != name)
             kept.update((movies[r], None) for r in left if r in movies)
+        empty = {cid for cid, session in self._model_sessions.items() if session.model is None}
+        gone: dict[str, None] = {}  # each condition with scores of a model it does not have now
+        earlier = False
+        for row in sorted(row for row, name in fit.model_by_row.items() if name in others):
+            cid = read.condition_of_row.get(row)
+            if cid in empty:
+                gone[cid] = None
+            else:
+                earlier = True
         sources = [f"the model of condition {', '.join(used)}"] if used else []
-        if others:
+        if gone:
+            of = f"scores of condition {', '.join(gone)}"
+            sources.append(f"a model that is no longer loaded ({of})")
+        if earlier:
             sources.append("an earlier model")
         parts = [f"Pre-sorted by {' and '.join(sources)}."] if sources else []
         if fit.n_train:
@@ -4798,7 +4811,8 @@ class TetherShell:
         """Show the model of the condition of list row ``row`` and the state of its actions.
 
         ``selected`` says that the curator selected the row now: a refusal for a model file
-        then ends when that file is gone (#2386).
+        then ends when that file is gone (#2386), and the first text of the dock says that the
+        scores of a model that was dropped with the file stay (#2455).
 
         It never raises, for the same reason as [`_show_ranker_row`][]: when the model cannot
         be shown, the area and a message say so, and every action is off (#1885).
@@ -4814,6 +4828,8 @@ class TetherShell:
             ended = selected and session is not None and session.recheck()
             if ended and self._retrain_movie is not None:  # its offer named the file that is gone
                 self._offer_retrain(self._retrain_movie)
+            if ended and self._presort_fit is not None:
+                panel.set_model(self._ranking_text())
             text = "" if session is None else session.summary()
             seed = self._seed_text(session)
             actions, tips = self._dock_actions(session)

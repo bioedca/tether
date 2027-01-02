@@ -398,7 +398,10 @@ another condition, the tooltip of the button names the condition that it retrain
 finish another movie during a retrain, the dock makes the new offer after the result.
 
 The first text of the **Ranker** dock says which models gave the scores of the list. After a
-load or a retrain, it also names each movie that was open and kept its order.
+load or a retrain, it also names each movie that was open and kept its order. When a retrain
+is refused because the model file changed, you can delete that file. The dock drops the model when
+you next select a molecule of the condition. Its scores and the order of the list stay. The
+text then says that these scores are from a model that is no longer loaded.
 
 **Cancel** stops the retrain, and the model on disk does not change. With no model file yet,
 the first retrain makes `<condition>.tethermodel` beside the project. A first model needs at

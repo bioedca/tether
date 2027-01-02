@@ -444,3 +444,76 @@ settings and packages still try once. Enforced by `tests/test_project_guarded_pu
 without a lock record: a refusal that ends, one that lasts, a slow check, a lock or a project that is
 lost or changed between two tries, any other error, and a real open handle, which Windows itself
 refuses. `tests/test_lock.py` covers the two limits.
+
+## Amendment, 2027-01-02 — each staged write holds the transition lock of its project (#2482)
+
+The writer lock keeps other processes out. It does not keep out a second thread of this process that
+shares the open project. Such a thread can write a row while a staged write has its copy, and the
+replace then removes that row with no message.
+[#2407](https://github.com/bioedca/tether/issues/2407) made `record_approval` wait for the transition
+lock of the project (`_transition_lock` in `correction_states.py`), a reentrant lock of this process.
+But ten staged writers did not take that lock, so an approval recorded beside one of them was lost.
+
+**The rule.** A staged write with a guard holds the transition lock from before its first check and
+its copy until its replace has ended. Two functions take the lock, and no caller has to:
+
+- `guarded_project_write` takes it for each writer that stages through it. Some of these writers did
+  not have the lock before: the correction, γ and leakage passes, and the correct stage of a batch.
+  The append and the re-extraction of a movie, and the append of a reconstruction, did not have it.
+  A deposit record, and the upgrade of an old project that gains its source registry, did not have
+  it either. The other callers, such as a snapshot or a calibration window, took the lock themselves
+  and still do. A nested stage takes nothing, because the enclosing write has the lock.
+- `write_idealization_model` makes its own copy, so it takes the lock itself.
+
+**The order.** A thread takes the three locks in this order, and it can leave out any of them:
+
+1. the transition lock of the project;
+2. `WINDOW_WRITE_GUARD`, which a write of analysis windows holds;
+3. the lifecycle guard of `<project>.lock`, through `holding` or `writing`, which must be held only
+   briefly.
+
+A thread that has the second or the third lock therefore starts no staged write. Two threads that
+keep to this order for one project cannot each wait for the other.
+
+**Two projects.** A thread that has the transition lock of one project does not wait for that of a
+second project. If another thread has the second lock, the acquire is refused with `LockError`. Two
+threads that each stage one project inside a stage of the other would otherwise wait with no end. No
+writer of Tether does this today: the only second lock that one takes is that of its own stage, which
+no other thread knows.
+
+**A fork.** A child process starts with no transition lock. The thread that held one in the parent
+is not in the child, so nothing there could release it. The writer lock of the parent still refuses
+the child.
+
+**Which writers take the lock.** Each staged write with a guard takes it. So do the writes in place
+that must not land between the steps of another write: approvals, labels, categories, a window that
+is set through `Project`, correction events, factor versions and the re-key of a condition. The
+other writes in place, such as `save_deposit_metadata`, a tag, or a photobleach pass on its own, take
+no transition lock. A row that one of them writes beside a staged write of another thread can still
+be lost. A write without a guard changes the project in place, and it takes no lock here either.
+
+**How long a thread waits.** It waits for the whole staged write: the copy, the work on the copy and
+the replace. A model fit and the extraction of a movie end before the copy, so no thread waits for
+them. The correction passes compute on the copy. These times were measured on a cloud computer with
+4 cores, in a project of 10,000 molecules with 2,000 frames each:
+
+| Staged write | The lock is held for |
+|---|---|
+| correct stage of a batch (four passes) | 9.4 s |
+| γ | 2.3 s |
+| leakage | 2.1 s |
+| store of a fit | 1.6 s |
+| append of a small movie | 1.0 s |
+| corrected FRET | 0.6 s |
+| deposit record | 0.2 s |
+
+A larger project or a slower disk takes longer, and a replace that Windows refuses adds up to 3 s.
+The window starts no other project write while a background task runs, so today only a script with
+two threads waits.
+
+Enforced by `tests/test_project_guarded_publish.py`, `tests/test_project_idealize.py` and
+`tests/test_deposits.py`. Each writer that gained the lock has a test: an approval that another
+thread records after the copy waits for that lock, and it is in the published project. A staged
+write that waits for the transition lock holds neither of the other two and has made no copy. A
+thread that has the transition lock can start a staged write. Two threads that nest two projects in
+opposite orders both end, and a forked child can take the lock.

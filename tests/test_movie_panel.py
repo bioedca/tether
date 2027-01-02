@@ -36,6 +36,7 @@ from tether.gui.movie_panel import (
     _display_array,
     _first_frame_contrast,
     _hide_idle_marker,
+    _hide_welcome_screen,
     _NativeDisplayArray,
     _to_rowcol,
     _validate_xy,
@@ -414,6 +415,38 @@ def test_the_highlight_marker_draws_only_while_a_spot_is_highlighted(qtbot, monk
 
 @pytest.mark.gui
 @_needs_napari
+def test_napari_does_not_show_its_welcome_screen_when_the_last_layer_goes(qtbot) -> None:
+    # napari put its logo and the shortcuts of its own window in an empty viewer (#2648). Its
+    # stack of the canvas and that screen is made here around a plain widget, without a viewer
+    # and without an OpenGL context, so this test runs on macOS too.
+    from functools import partial  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from napari._qt.qt_viewer import QtViewer  # noqa: PLC0415
+    from napari._qt.widgets.qt_welcome import QtWidgetOverlay  # noqa: PLC0415
+    from qtpy.QtWidgets import QWidget  # noqa: PLC0415
+
+    canvas = QWidget()
+    stack = QtWidgetOverlay(None, canvas)
+    qtbot.addWidget(stack)
+    viewer = SimpleNamespace(
+        _show_welcome_screen=True, _welcome_widget=stack, viewer=SimpleNamespace(layers=[])
+    )
+    viewer.set_welcome_visible = partial(QtViewer.set_welcome_visible, viewer)
+    layers_changed = partial(QtViewer._update_welcome_screen, viewer)
+    layers_changed()
+    assert stack.currentWidget() is not canvas  # napari's own state: its screen shows
+
+    _hide_welcome_screen(viewer)
+    assert stack.currentWidget() is canvas
+    for layers in (["movie"], []):  # a movie comes, and the last one goes
+        viewer.viewer.layers = layers
+        layers_changed()
+        assert stack.currentWidget() is canvas, layers
+
+
+@pytest.mark.gui
+@_needs_napari
 @_needs_gl
 def test_overlays_present_for_multiple_movies(qtbot, tmp_path) -> None:
     from tether.gui import theme
@@ -570,6 +603,16 @@ def test_set_movie_stays_single_image_layer(qtbot) -> None:
         assert panel.active_index == 0
         assert [ly.name for ly in panel.layers] == ["movie"]
         assert panel.donor_layer is None
+
+        # With its last movie gone the panel shows its own empty canvas, not napari's welcome
+        # screen (#2648), and the next movie shows as before.
+        qt_viewer = panel.viewer.window._qt_viewer
+        panel.clear_movies()
+        assert len(panel.layers) == 0
+        assert qt_viewer._welcome_widget.currentWidget() is qt_viewer.canvas.native
+        assert panel.set_movie(reader) is panel.movie_layer
+        assert [ly.name for ly in panel.layers] == ["movie"]
+        assert qt_viewer._welcome_widget.currentWidget() is qt_viewer.canvas.native
 
 
 @pytest.mark.gui
