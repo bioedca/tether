@@ -37,11 +37,17 @@ def screen_of(widget: QtWidgets.QWidget) -> QtGui.QScreen | None:
     That is the screen under the middle of the window. Wayland tells no place, and Qt puts the
     window at the top left of its screen there. A window whose middle is on no screen is on the
     one that it covers most, or on the main screen where it covers none.
+
+    A window that has no place yet is for the main screen: its geometry starts at the corner
+    (0, 0) of the desktop, which can be on another one (#2777). On Wayland the desktop chooses.
     """
-    from pyqtgraph.Qt import QtGui
+    from pyqtgraph.Qt import QtCore, QtGui
 
     application = QtGui.QGuiApplication
     window = widget.window()
+    placed = window.testAttribute(QtCore.Qt.WidgetAttribute.WA_Moved)
+    if not placed and window.windowHandle() is None and not on_wayland():
+        return application.primaryScreen()
     # Once it has shown, the native window knows its place first.
     place = (window.windowHandle() or window).geometry()
     found = application.screenAt(place.topLeft() if on_wayland() else place.center())
