@@ -90,7 +90,7 @@ _EXPECTED_OPTION_COUNTS = {
     "set remove": 7,
     "set group": 5,
     "set replicates": 2,
-    "set relink": 3,
+    "set relink": 2,
     "set freeze": 2,
     "set show": 1,
     "scan run": 10,

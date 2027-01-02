@@ -3215,9 +3215,10 @@ number of stale ones, for example `3 scan candidates, 1 stale`. Tether finds a s
 the same rule that refuses it as the active fit. For this it reads the traces of the molecules of
 the candidates, also those in a linked project.
 
-The analysis sets stage is `in progress` while a set has no frozen version. It is `stale` when the
-data of a latest version changed, also in a linked project. A linked project that Tether cannot read
-counts as changed, because no analysis can then use the version. The list of stale records gives the
+The analysis sets stage is `in progress` while the project has a set and no frozen version. One
+frozen version makes it `ready`, also when another set has none. It is `stale` when the data of a
+latest version changed, also in a linked project. A linked project that Tether cannot read counts
+as changed, because no analysis can then use the version. The list of stale records gives the
 version and the reason.
 
 The results stage counts the [results](#tether-results) of the project. It is `stale` when every
@@ -3796,8 +3797,7 @@ project must have members in the set.
 ## `tether set relink`
 
 ```text
-tether set relink [-h] --from PROJECT [--by NAME] [--json]
-                  project analysis_set moved
+tether set relink [-h] --from PROJECT [--json] project analysis_set moved
 ```
 
 | Argument | Default | Meaning |
@@ -3806,12 +3806,12 @@ tether set relink [-h] --from PROJECT [--by NAME] [--json]
 | `analysis_set` | *(required)* | The name or the id of the set. |
 | `moved` | *(required)* | The other project, where it is now. |
 | `--from PROJECT` | *(required)* | The earlier path of that project, as `tether set show` prints it. It can also be a project that only a frozen version still has. |
-| `--by NAME` | your login name | The name of the person who made the change. |
 | `--json` | off | Print one JSON document in place of the text. |
 
 Tether keeps a checksum of the movies or the molecules of each other project. It refuses a file with a
 different checksum, because that file is another project. Each set and each frozen version of
-`project` then reads the project from the new path.
+`project` then reads the project from the new path. The store keeps the time of the new link, and no
+name.
 
 ## `tether set freeze`
 

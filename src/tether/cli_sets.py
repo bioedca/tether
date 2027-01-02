@@ -210,7 +210,7 @@ def add_set_relink_parser(subparsers: argparse._SubParsersAction, summary: str) 
         help="the earlier path of the project, as 'tether set show' prints it",
     )
     relink.add_argument("moved", help="the project where it is now")
-    _add_end(relink)
+    add_json(relink)
 
 
 def add_set_freeze_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:

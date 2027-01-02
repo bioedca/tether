@@ -123,7 +123,6 @@ _POLICY_ACTOR = {
     "set remove": "change an analysis set",
     "set group": "change an analysis set",
     "set replicates": "change an analysis set",
-    "set relink": "change an analysis set",
     "set freeze": "freeze an analysis set",
 }
 

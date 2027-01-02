@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -123,15 +124,18 @@ class SetEditRequest(_SetRequest):
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
-class SetRelinkRequest(_SetRequest):
+class SetRelinkRequest(Request):
     """Give the project that was at ``source`` its new path ``moved``, when it is the same one.
 
-    Each set and each frozen version of ``project`` then reads the project there.
+    Each set and each frozen version of ``project`` then reads the project there. The store
+    keeps the time of a link and no name, so the request names no person.
     """
 
     COMMAND: ClassVar[str] = "set relink"
     PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "source", "moved")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
 
+    project: str
     analysis_set: str
     source: str
     moved: str
@@ -576,7 +580,9 @@ _CHANGES: dict[type[Request], Callable[..., _Change]] = {
 }
 
 
-def run_held(request: _SetRequest, project: Project) -> SetChangeResult | SetFreezeResult:
+def run_held(
+    request: _SetRequest | SetRelinkRequest, project: Project
+) -> SetChangeResult | SetFreezeResult:
     """Run a ``set`` command that writes, on a ``project`` handle that holds the writer lock.
 
     Raises
@@ -591,12 +597,16 @@ def run_held(request: _SetRequest, project: Project) -> SetChangeResult | SetFre
     from tether.project.lock import LockError
     from tether.services.curation_finish import _actor
 
-    actor = _actor(request.by, request.policy, "a change of an analysis set")
+    if isinstance(request, SetRelinkRequest):
+        change = partial(_relink, request, project)
+    else:
+        actor = _actor(request.by, request.policy, "a change of an analysis set")
+        change = partial(_change, request, project, actor)
     try:
         # From the read of the set to its new revision: another thread can hold the same writer
         # lock, and neither may store a set without the change of the other.
         with _transition_lock(project.path):
-            return _change(request, project, actor)
+            return change()
     except (LockError, OSError) as exc:
         raise CommandFailed(f"the analysis set was not stored: {exc}") from exc
     except (ValueError, KeyError) as exc:
@@ -624,20 +634,26 @@ def _change(
         earlier = len(core.read_analysis_set_versions(path, before.set_id))
         version = core.freeze_analysis_set(project, before.set_id, actor)
         return SetFreezeResult(path, version, created=version.version > earlier)
-    if isinstance(request, SetRelinkRequest):
-        versions = core.read_analysis_set_versions(path, before.set_id)
-        frozen = {ref for version in versions for ref in version.projects}
-        ref = _reference(path, Path(request.source), before.definition, frozen)
-        if ref == core.OWNER:
-            raise RequestRefused(f"{path.name} stores the set, so the set has no link to it")
-        link = core.relink_project(project, ref, request.moved)
-        return SetChangeResult(path, before, f"linked {link.path.name} again")
     definition, text, notes = _CHANGES[type(request)](request, project, before.definition)
     after = core.save_analysis_set(project, definition, actor, set_id=before.set_id)
     return SetChangeResult(path, after, text, notes, changed=after.revision != before.revision)
 
 
-def _run(request: _SetRequest) -> Any:
+def _relink(request: SetRelinkRequest, project: Project) -> SetChangeResult:
+    from tether.project import analysis_sets as core
+
+    path = project.path
+    found = find_set(path, request.analysis_set)
+    versions = core.read_analysis_set_versions(path, found.set_id)
+    frozen = {ref for version in versions for ref in version.projects}
+    ref = _reference(path, Path(request.source), found.definition, frozen)
+    if ref == core.OWNER:
+        raise RequestRefused(f"{path.name} stores the set, so the set has no link to it")
+    link = core.relink_project(project, ref, request.moved)
+    return SetChangeResult(path, found, f"linked {link.path.name} again")
+
+
+def _run(request: _SetRequest | SetRelinkRequest) -> Any:
     from tether.services.scan import _open, _writer_lock
 
     project = _open(request.project)
@@ -645,7 +661,7 @@ def _run(request: _SetRequest) -> Any:
         return run_held(request, project)
 
 
-def run_change(request: _SetRequest) -> SetChangeResult:
+def run_change(request: _SetRequest | SetRelinkRequest) -> SetChangeResult:
     """Make or change a set; the errors are those of [`run_held`][]."""
     return _run(request)
 

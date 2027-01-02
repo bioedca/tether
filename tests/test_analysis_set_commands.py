@@ -618,3 +618,20 @@ def test_a_recipe_changes_a_set_only_with_a_policy(one, tmp_path) -> None:
     (version,) = sets.read_analysis_set_versions(path, _set(path).set_id)
     assert version.frozen_by == Actor.policy("all molecules")
     assert len(version.molecules) == 4
+
+
+def test_a_recipe_edits_a_set_and_links_a_moved_project_again(two, tmp_path) -> None:
+    path, other, ref = two
+    moved = other.rename(other.with_name("moved.tether"))
+    about = {"project": str(path), "analysis_set": "WT"}
+    fields = {
+        "set edit": {**about, "scope": "per-movie", "policy": "by movie"},
+        "set relink": {**about, "source": str(other), "moved": str(moved)},
+    }
+    steps = [{"command": name, "version": 1, "fields": f} for name, f in fields.items()]
+    file = tmp_path / "r.json"
+    file.write_text(json.dumps({"format": "tether-recipe", "version": 1, "steps": steps}))
+    assert not recipe.run_recipe(recipe.read_recipe(file)).failed
+    assert _set(path).definition.scope == "per_movie"
+    assert _set(path).saved_by == Actor.policy("by movie")
+    assert sets.read_project_links(path)[ref].path == moved
