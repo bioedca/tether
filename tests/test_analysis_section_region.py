@@ -100,10 +100,11 @@ def _drag(qtbot, section, axes, start, stop) -> None:
 
 
 def _least_height(section) -> int:
-    """The least height of the figure: 200 pixels for the plot, and its footer under them."""
-    from tether.services.plots import footer_height
+    """The least height of the figure: 200 pixels for the plot, and its texts under them."""
+    from tether.services.plots import preview_height
 
-    return 200 + math.ceil(footer_height(section.figure) / section.canvas.device_pixel_ratio)
+    ratio = section.canvas.device_pixel_ratio
+    return math.ceil(preview_height(section.figure, 200 * ratio) / ratio)
 
 
 def _names(section) -> list[str]:
@@ -521,9 +522,11 @@ def test_the_footer_takes_no_height_from_the_plot_in_a_small_window(qtbot, page)
     hidden = heights.pop("")
     assert hidden > 60 and page.canvas.height() > 400
     assert all(height > 0.95 * hidden for height in heights.values()), (hidden, heights)
+    least = _least_height(page)
     page.show_footer(False)
     page.canvas.draw()
-    qtbot.waitUntil(lambda: page.canvas.height() == 200)
+    qtbot.waitUntil(lambda: page.canvas.height() == _least_height(page))
+    assert 200 < page.canvas.height() < least  # the legend of the plot lies under it (#2641)
 
 
 def _scroll(section):

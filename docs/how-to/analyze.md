@@ -64,6 +64,12 @@ The **Analyze** section draws each population plot of Tether. It has three parts
 - The figure. It is the same figure that an export writes. Its background and text take the
   colors of the window theme. In a dark theme, the error bars over replicates are also less
   transparent. An exported file always has black text on white.
+
+  In a small application window, two plots can have another layout than the file, and the page
+  scrolls. The legend and the numbers of a dwell-time survival plot go under it when they have no
+  room. The panels of a transition-density plot are in fewer columns. An exported file does not
+  depend on the size of the application window.
+
   Under the figure, the population line says what each series holds and how many of its
   molecules the plot draws.
 
