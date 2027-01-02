@@ -2046,7 +2046,7 @@ These rules apply to all the forms:
 - **A form that changes the project takes its writer lock.** If another writer holds the
   lock, the form stops with exit code `1` before it writes. A Tether window that has the
   project open is such a writer. So close the project in the application first.
-  `tether correct report` writes only its report files, so it takes no lock.
+  `tether correct report` does not change the project, so it does not take the writer lock.
 - **A refused action writes nothing.** Each form checks the rule of its control before it
   writes. If the rule refuses, the form exits `2` and prints the reason. It is the reason that
   the control shows when you hold the pointer over it.
@@ -2218,13 +2218,20 @@ checksum of each evidence file, not its folder. So Tether refuses for each file 
 name and its checksum, in any folder. A hard link needs only the checksum, because it can have
 another name. A file that has the name but other content is not evidence.
 
+`tether correct bleedthrough` or `tether correct approve` can record a file while this command
+runs. So Tether does not replace a file at that time: it waits for some seconds, and then it
+stops with exit code `1`. Try again, or give a new name. For this, the three commands use a hidden
+`.<file>.evidence.guard` file beside the project. Leave it there, as Tether uses it again. If you
+cannot write in the folder of the project, this command makes new files and replaces none.
+
 If you give `--report` a symbolic link, the approval stores the name of the file that the link
 leads to. Tether refuses a given report with an image that is a symbolic link.
 
 **Exit codes:**
 
 - `0`: Tether wrote both files.
-- `1`: a file could not be written.
+- `1`: a file could not be written, or Tether did not replace a file that another command can be
+  recording at the same time.
 - `2`: Tether refused before any write, for example because `-o` does not end in `.json`.
   Tether also refuses a JSON or PNG file that is the project itself or the evidence of a stored
   approval, by its path or by a link. An incomplete factor, or one that cannot be confirmed, is
