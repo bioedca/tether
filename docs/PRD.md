@@ -1207,8 +1207,10 @@ application and has full command-line and batch parity (§7.11).
   channel pairing; when it fails, the user repairs the input, chooses another adapter, or supplies the missing
   metadata (frame time, pixel size, channel roles; [#911](https://github.com/bioedca/tether/issues/911)). A lossy
   codec or a pixel representation that is not valid is flagged, because a conversion cannot recover lost
-  quantitative information. An immutable source registry records the originals, the derived files and the recipe
-  between them ([#912](https://github.com/bioedca/tether/issues/912)). The page is
+  quantitative information. The convert step writes a lossless TIFF copy of an original that extraction cannot read
+  ([#1502](https://github.com/bioedca/tether/issues/1502), ADR-0186). An immutable source registry records the
+  originals, the derived files and the recipe between them
+  ([#912](https://github.com/bioedca/tether/issues/912)). The page is
   [#913](https://github.com/bioedca/tether/issues/913) and the command line is
   [#914](https://github.com/bioedca/tether/issues/914). The input containers are in Appendix A.
 - **FR-WORKFLOW-9 — Mapping (G02, lane MAPPING).** A saved map **shall** be reused only when it matches the channel
