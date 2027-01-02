@@ -1,137 +1,178 @@
 ---
-description: "Train the optional deep-learning trace classifier on your own curation labels, or use it to score traces. A GPU is optional."
+description: "Train the optional deep-learning trace classifier on your own curation labels, and score the labeled molecules. A GPU is optional."
 ---
 
 # Deep trace classifier (optional GPU add-on)
 
 **Who this page is for.** Anyone who wants to train a deep-learning model on their own
-curation labels, or use one to sort traces. It assumes you can build a conda environment from a
-lock file and call Tether from Python. A GPU is optional.
+curation labels and score the labeled molecules with it. It assumes you can build a conda
+environment from a lock file and call Tether from Python. A GPU is optional.
 
-Tether has an optional **deep** trace classifier. It scores each molecule
-[accept/reject](../pipeline.md#curate) from its raw windowed donor/acceptor intensities. It is
-in the DeepFRET/Deep-LASI lineage of deep-learning smFRET trace selection
-([Thomsen 2020](#deepfret); [Wanninger 2023](#deeplasi); [Li 2020](#autosim)). It is a
-**terminal optional add-on**. The classifier is a strict superset of the CPU app, and the CPU
-base app is unaffected.
-
-The classifier is a 1-D CNN/LSTM. Its load-bearing requirement comes from Tether's product
-specification. It reads: *"a deep classifier trains on the shared label store **and is
-optional — the CPU base app is unaffected**."*
-
-This page puts what you run first:
-
-1. **Setup**: the CPU environment from the committed lock, then the CUDA wheel for a GPU.
-2. **Using the classifier**: the training/inference API and its preprocessing contract.
-3. **Why** the add-on lives in a third isolated environment, with the lock it pins and the two
-   advisory CI legs.
-
-ADR-0047 (*Deep-model optional stack + torch-free dataset substrate*) records the design
-rationale.
+[Setup](#setup) and [Using the classifier](#using-the-classifier) give you the steps. The part
+after them is for a contributor to Tether. It starts at
+[Why a third isolated environment](#why-a-third-isolated-environment).
 
 > **You do not need any of this to run Tether.** The base app never imports a deep-learning
-> framework. Everything below is opt-in, for users who want to train or run the deep model on
-> their own labels. If you only want the classical per-condition ranker, stop here.
+> framework. Everything on this page is optional. If you want only the classical ranker of each
+> condition, stop here.
+
+The **deep** trace classifier gives each labeled molecule a score from 0 to 1. The score is the
+probability of an [accept](../pipeline.md#curate). The classifier reads the donor and acceptor
+intensities of the trace, and not the nine feature values that the quality ranker reads.
+
+The classifier is a 1-D CNN/LSTM. It follows earlier deep-learning methods for smFRET trace
+selection: DeepFRET ([Thomsen 2020](#deepfret)), Deep-LASI ([Wanninger 2023](#deeplasi)) and
+AutoSiM ([Li 2020](#autosim)).
 
 ## Setup
 
-The add-on runs in its own `tether-deep` environment, built from the committed
-`deep/conda-lock.yml`. That lock is CPU-only. A GPU box adds a CUDA PyTorch wheel on top.
-[Why a third isolated environment](#why-a-third-isolated-environment) below explains the split.
+The add-on runs in its own environment, `tether-deep`. Tether keeps the lock file of this
+environment in `deep/conda-lock.yml`. That lock file is CPU-only. For a GPU, you build a second
+environment with a CUDA build of PyTorch.
 
 ### CPU setup (local)
 
-Build the environment from the committed lock. Restore it, and never solve it fresh. Then
-install Tether without dependencies, because the lock is authoritative. CONTRIBUTING describes
-the same steps for the base and sidecar stacks:
+These are the commands. The steps below tell you what each one does.
 
 ```bash
 conda-lock install --name tether-deep deep/conda-lock.yml
 conda activate tether-deep
 pip install -e . --no-deps
-```
-
-Verify that the two halves import together:
-
-```bash
 python -c "import torch, tether.ml.deep.dataset; print(torch.__version__)"
 ```
 
+1. Open a terminal in the folder of a Tether source checkout.
+2. Build the environment with the `conda-lock install` command. Do not solve it fresh, because
+   the lock file is authoritative.
+3. Activate the environment with the `conda activate` command.
+4. Install Tether with the `pip install` command. Keep `--no-deps`, because the lock file
+   already gives the dependencies.
+5. Run the `python` command. It imports PyTorch and the dataset code of Tether together, and it
+   prints the version of PyTorch.
+
+[CONTRIBUTING](https://github.com/bioedca/tether/blob/main/CONTRIBUTING.md) describes the same
+steps for the base and sidecar environments.
+
 ### GPU (CUDA) setup
 
-The CUDA build is the **documented, unpinned** path (ADR-0047). The committed
-`deep/conda-lock.yml` stays CPU-only for reproducible CI. You select a CUDA build at install
-time on a GPU box. The RTX-4060 is the reference GPU floor.
+The CUDA wheel contains the CUDA runtime. You need only an NVIDIA **driver**, and no system CUDA
+toolkit. The RTX-4060 is the reference GPU floor.
 
-The channel of the CUDA wheel must match your installed NVIDIA driver. The PyTorch
-[Start Locally](https://pytorch.org/get-started/locally/) selector shows which channel to use.
-In the deep environment (or a fresh virtualenv), install a CUDA PyTorch wheel from the PyTorch
-index:
+Use a new virtual environment, and not `tether-deep`. The CPU build of PyTorch in `tether-deep`
+already satisfies the version limits of the command, so `pip` would not install the CUDA wheel.
 
-```bash
-# cu126 / cu124 / cu128 — pick the channel matching your NVIDIA driver
-pip install "torch>=2.2,<3" --index-url https://download.pytorch.org/whl/cu126
-```
+1. Find the CUDA channel that matches your installed NVIDIA driver. The PyTorch
+   [Start Locally](https://pytorch.org/get-started/locally/) selector shows it.
+2. Create a virtual environment with Python 3.12, and activate it.
+3. Open the folder of a Tether source checkout in the same terminal.
+4. Install the CUDA wheel of PyTorch. Replace `cu126` with your channel: `cu126`, `cu124` or
+   `cu128`.
 
-The CUDA wheel bundles the CUDA runtime. So you need only an NVIDIA **driver**, and no system
-CUDA toolkit. This install is intentionally outside pin-and-hold. Only the advisory GPU CI leg
-(below) exercises it, never a gating check.
+    ```bash
+    pip install "torch>=2.2,<3" --index-url https://download.pytorch.org/whl/cu126
+    ```
+
+5. Install the other packages, and then Tether:
+
+    ```bash
+    pip install "numpy>=1.26,<2.2" "scipy>=1.13" "h5py>=3.11"
+    pip install -e . --no-deps
+    ```
+
+6. Check that PyTorch sees the GPU:
+
+    ```bash
+    python -c "import torch; print(torch.cuda.is_available())"
+    ```
+
+The last command prints `True`. If it prints `False`, read
+[The deep classifier does not see the GPU](../troubleshooting.md#the-deep-classifier-does-not-see-the-gpu).
+
+This setup is the **documented, unpinned** path. No lock file pins the CUDA wheel.
 
 ## Using the classifier
 
 ### Training and inference
 
-The classifier consumes the raw windowed traces (not the ranker's nine-feature vector) as
-fixed-length tensors. Assemble a `DeepTraceDataset` from a `.tether` project, train, and score:
+This script trains a model on the labels of one project and scores the same molecules. The steps
+below tell you what each line does.
 
 ```python
-from tether.project.deep_dataset import build_deep_dataset
 from tether.ml.deep.model import predict_proba, train_classifier
+from tether.project.deep_dataset import build_deep_dataset
+from tether.project.features import compute_features
 
-# Reuses the ranker's exact labeled set + cold-start weights, joined per molecule_id to the
-# same analysis-window-sliced traces the engineered features use. Requires /features/table
-# (run tether.project.features.compute_features first). Read-only over the frozen store.
-dataset = build_deep_dataset(project)          # intensity_quantity="corrected" by default
+project = "my-experiment.tether"
 
-trained = train_classifier(dataset)            # lazily imports torch; needs the deep/ env
-scores = predict_proba(trained, dataset)       # per-molecule accept probability, rows aligned
+compute_features(project)
+dataset = build_deep_dataset(project)
+trained = train_classifier(dataset)
+scores = predict_proba(trained, dataset)
 ```
 
-`build_deep_dataset` builds the framework-free substrate (base env). `train_classifier` and
-`predict_proba` are the torch consumers (deep env). The returned `TrainedDeepClassifier` is a
-frozen record carrying the trained model, the per-epoch weighted-loss `history`, the full
-hyperparameter set, and the **preprocessing provenance** (channels, channel count, model window
-length, normalization, intensity quantity) — the reproducibility stamp (NFR-REPRO).
+1. Accept and reject molecules in the project ([Curate traces](../how-to/curate-traces.md)).
+2. Close the project in the application, because the script writes to the project file.
+3. Activate the environment that you built in [Setup](#setup), and start Python.
+4. Set `project` to the path of your project file.
+5. Compute the feature values with `compute_features`. The next step finds the labeled molecules
+   through them.
+6. Build the dataset with `build_deep_dataset`. It only reads the project file.
+7. Train the model with `train_classifier`. To train on a GPU, write
+   `train_classifier(dataset, device="cuda")`.
+8. Score the molecules with `predict_proba`. Each score belongs to the molecule at the same
+   position in `dataset.molecule_ids`.
 
-That provenance is also a **safety contract**: `predict_proba` rejects an inference dataset
-whose preprocessing differs from what the model was trained on across **all five** recorded
-fields — channel order, channel count, model window length, normalization, and intensity quantity —
-because a mismatch keeps a compatible tensor *shape* yet would produce silently invalid scores.
-Pass a bare `nn.Module` to opt out and own the contract yourself.
+The model and the scores stay in your Python session. Tether does not write them to the project
+file. [Analysis parameters](../reference/parameters.md#deep-trace-classifier) lists the settings
+that you can change.
 
-#### Preprocessing (the never-fabricate discipline)
+Use the scores as a help to sort traces. They are not a validated measurement
+([Validation & benchmarks](../validation.md)).
 
-Two substrate defaults matter for correctness (both are registered tunables, retuned to the
-trained model):
+### What the classifier does with a trace
 
-- **`per_trace_total` normalization** divides donor **and** acceptor by one shared per-trace
-  scale (the max total intensity `D + A`), preserving their relative magnitude and hence the
-  apparent-FRET ratio `E = A/(D + A)` — the very signal the classifier learns from. An
-  independent per-channel standardization would rescale the two channels differently and
-  destroy that ratio.
-- **Windowing** crops a long trace to its leading, information-rich (pre-bleach) frames and
-  zero-pads a short one to `window_length` (default 500), with a boolean **`mask`** marking
-  the real observed frames. Padding is masked, **never zero-filled as real data**, and the
-  LSTM consumes packed sequences so padded frames are excluded — never treated as observations.
+The classifier changes each trace in this order, with the default settings:
 
-Labels are the shared **binary** accept(1)/reject(0) curation labels. The six-way
-DeepFRET taxonomy awaits the category codec of ADR-0023 and is a later extension.
+1. It takes the background-subtracted donor and acceptor intensities inside the analysis window.
+   It uses all the frames of a trace that has no analysis window.
+2. It divides donor **and** acceptor by one shared number: the largest total intensity `D + A` of
+   the trace.
+3. It keeps the first 500 frames of a longer trace: the leading, information-rich (pre-bleach)
+   frames.
+4. It fills a shorter trace to 500 frames and marks the frames that it added. The model never
+   reads an added frame as an observation.
+
+The shared number keeps the relative magnitude of donor and acceptor. It therefore keeps the
+apparent-FRET ratio `E = A/(D + A)`, which is the signal that the classifier learns from. A
+separate scale for each channel would change the two channels differently and destroy that ratio.
+
+The model learns from two labels only, accept (1) and reject (0). It does not learn the reason or
+the category of a label.
+
+### When the classifier gives no result
+
+- **A molecule has no label.** The dataset does not contain it, so it gets no score. A provisional
+  label counts as a label, with a lower weight than a label that a person gave.
+- **No molecule has a label, or the project has no feature values.** Tether stops with an error
+  and builds no dataset.
+- **A trace has no frames.** Training and scoring stop for the whole dataset. The error names the
+  first molecules that have this problem.
+- **The dataset and the model do not match.** Five settings must be the same as in the training:
+  channel order, channel count, model window length, normalization and intensity quantity. If one
+  is different, scoring stops with an error, because the scores would be invalid.
 
 ## Why a third isolated environment
 
-PyTorch is heavy and GPU-specific, so putting it in the base lock would bloat every install
-and break the "optional / CPU base unaffected" contract. Tether therefore keeps **three**
-pin-and-held conda stacks fully isolated (ADR-0004, extended by ADR-0047) — never merged:
+**From here to the references, this page is for a contributor to Tether.** It gives the reasons
+for the third environment, its contents, the code, the CI jobs and the reference measurement. You
+do not need it to use the classifier.
+
+ADR-0047 (*Deep-model optional stack + torch-free dataset substrate*) records the design
+rationale.
+
+PyTorch is heavy and GPU-specific. In the base lock, it would make every install larger and break
+the "optional / CPU base unaffected" contract. Tether therefore keeps **three** pin-and-held conda
+stacks fully isolated, and never merges them (ADR-0004, extended by ADR-0047):
 
 | Stack | Lock | Carries | Consumed by |
 |-------|------|---------|-------------|
@@ -139,86 +180,154 @@ pin-and-held conda stacks fully isolated (ADR-0004, extended by ADR-0047) — ne
 | **sidecar** | `sidecar/conda-lock.yml` | PyQt5 + trimmed tMAVEN on `numpy<2` | the vbFRET idealization sidecar (over IPC) |
 | **deep** | `deep/conda-lock.yml` | `pytorch-cpu` + NumPy/SciPy/h5py | the optional deep classifier (this page) |
 
-Keeping the three locks separate is a load-bearing invariant. The `deep/` deps must **never**
-be merged into the base or sidecar environment, and a re-lock of any stack is a deliberate,
-maintainer-approved PR — not a casual bump.
-
-The split runs through the code, too. The framework-agnostic **dataset substrate**
-(`tether.ml.deep.dataset`, pure NumPy) lives in the base env and is covered by the default
-3-OS test matrix. **PyTorch is imported lazily, inside functions** in `tether.ml.deep.model`,
-so merely importing the module in the base env pulls no framework. Only calling
-`train_classifier` / `predict_proba` needs the `deep/` stack.
+The isolation of the three locks is a load-bearing invariant. **Never** merge the `deep/`
+dependencies into the base or sidecar environment. A re-lock of any stack is a deliberate,
+maintainer-approved pull request.
 
 ### The `deep/` environment
 
 `deep/environment.yml` expresses the constraints. The committed, multi-platform
-`deep/conda-lock.yml` pins the exact versions and is the single source of truth (the required
-`conda-lock-verify` check restores it and never solves fresh). It is **CPU-only and
+`deep/conda-lock.yml` pins the exact versions and is the single source of truth. The required
+`conda-lock-verify` check restores it and never solves fresh. The lock is **CPU-only and
 cross-platform** (`linux-64`, `osx-64`, `osx-arm64`, `win-64`):
 
-- `python=3.12.*` (matches the base pin so the shared substrate behaves identically)
-- `pytorch-cpu>=2.2,<3` — the conda-forge metapackage that pulls the CPU PyTorch build
-  (`cpu_mkl*` on Linux/Windows, `cpu_generic*` on macOS) and **never** a CUDA variant, so the
-  environment stays lean (~200 MB vs ~2 GB for a CUDA build)
-- `numpy>=1.26,<2.2`, `scipy>=1.13`, `h5py>=3.11` — the empirically verified import footprint
-  of the shared substrate (importing `tether.ml.deep.dataset` runs the `tether.ml` package
-  init, which pulls the ranker's `scipy.spatial.cKDTree` and, transitively, the `h5py`
-  project-file bridge). The scikit-learn and xgboost packages stay lazy and are not needed here.
+- `python=3.12.*` matches the base pin, so the shared dataset code behaves identically.
+- `pytorch-cpu>=2.2,<3` is the conda-forge metapackage of the CPU PyTorch build. The build is
+  `cpu_mkl*` on Linux and Windows, and `cpu_generic*` or `cpu_mkl*` on macOS. It is **never** a
+  CUDA variant, so the environment stays small: ~200 MB, where a CUDA build has ~2 GB.
+- `numpy>=1.26,<2.2`, `scipy>=1.13` and `h5py>=3.11` are the verified import footprint of the
+  shared dataset code. An import of `tether.ml.deep.dataset` runs the `tether.ml` package init.
+  That init pulls `scipy.spatial.cKDTree` for the ranker, and `h5py` for the project file.
+- scikit-learn and xgboost stay lazy, so the environment does not need them.
+
+The CUDA build is the **documented, unpinned** path (ADR-0047). The committed lock stays CPU-only
+for reproducible CI, and a user selects a CUDA build at install time. That install is
+intentionally outside pin-and-hold. Only the advisory GPU job below exercises it, and never a
+gating check.
+
+### The dataset and model code
+
+The split runs through the code, too:
+
+- **The dataset substrate**, `tether.ml.deep.dataset`, is pure NumPy. It lives in the base
+  environment, and the default 3-OS test matrix covers it.
+- **The model code**, `tether.ml.deep.model`, imports PyTorch **lazily, inside functions**. An
+  import of the module in the base environment pulls no framework. Only a call of
+  `train_classifier` or `predict_proba` needs the `deep/` stack.
+
+`build_deep_dataset` is read-only over the frozen project layout. It takes the exact labeled set
+and the cold-start weights of the quality ranker, so it requires `/features/table`. It joins each
+row by `molecule_id` to the same trace, sliced to the analysis window, that the engineered
+features use. The `intensity_quantity` is `"corrected"` by default: the background-subtracted
+layer.
+
+Two substrate defaults matter for correctness. Both are registered tunables, retuned to the
+trained model:
+
+- **Normalization** is `per_trace_total`. The shared scale is the largest finite `D + A` of the
+  trace, before the crop.
+- **Window length** is `window_length`, 500 frames by default. The dataset crops a longer trace,
+  and zero-pads a shorter one.
+
+A boolean **`mask`** marks the real observed frames. Padding is masked, **never zero-filled as
+real data**. The LSTM consumes packed sequences, which exclude the padded frames. The model never
+treats a padded frame as an observation.
+
+`train_classifier` returns a `TrainedDeepClassifier`. This frozen record is the reproducibility
+stamp (NFR-REPRO). It carries:
+
+- the trained model,
+- the weighted loss of each epoch, in `history`,
+- the full set of hyperparameters,
+- the **preprocessing provenance**: channels, channel count, model window length, normalization
+  and intensity quantity.
+
+That provenance is also a **safety contract**. `predict_proba` compares **all five** recorded
+fields with the dataset and rejects a mismatch. A mismatch keeps a compatible tensor *shape*, but
+it would produce silently invalid scores. Pass a bare `nn.Module` to opt out. You then own the
+contract yourself.
+
+Labels are the shared **binary** accept(1)/reject(0) curation labels. The six-way DeepFRET
+taxonomy awaits the category codec of ADR-0023 and is a later extension.
 
 ### Continuous integration
 
-The deep add-on is validated by two **non-required** legs, so it never gates a merge and the
-base app stays torch-free. The base 3-OS `test` matrix deselects the `deep` marker
-(`-m "not large and not sidecar and not deep and not workstation"`), and [`tests/test_marker_contract.py`](https://github.com/bioedca/tether/blob/main/tests/test_marker_contract.py) keeps the
-[`tests/test_*_deep.py`](https://github.com/bioedca/tether/tree/main/tests) collection glob in lockstep with that marker so a new deep test can
-neither escape these legs nor redden the base matrix.
+Two **non-required** workflows validate the deep add-on. They never gate a merge, and the base app
+stays torch-free. The base 3-OS `test` matrix deselects the `deep` marker.
 
-| Leg | Workflow | Trigger | Runner | What it exercises |
+[`tests/test_marker_contract.py`](https://github.com/bioedca/tether/blob/main/tests/test_marker_contract.py)
+keeps the [`tests/test_*_deep.py`](https://github.com/bioedca/tether/tree/main/tests) collection
+glob in lockstep with that marker. So a new deep test cannot escape these workflows, and it cannot
+fail the base matrix.
+
+| Job | Workflow | Trigger | Runner | What it exercises |
 |-----|----------|---------|--------|-------------------|
 | **CPU smoke** | `deep.yml` (`deep / smoke`) | pull_request (deep paths), nightly cron, manual | `ubuntu-latest` | restores `deep/conda-lock.yml`; trains a tiny CNN/LSTM on synthetic labeled traces and asserts it trains, predicts, and is reproducible on CPU; trains the default model on the public PySMACKS labels and checks the frozen numbers and the accuracy floor (below) |
 | **Ranker comparison** | `deep.yml` (`deep / ranker`) | after `deep / smoke` | `ubuntu-latest` | restores the base lock; trains the gradient-boosting quality ranker on the same split and writes both models' scores to the job summary; no limit |
 | **GPU smoke** | `deep-gpu.yml` | `workflow_dispatch` **only** | self-hosted CUDA runner | installs the documented CUDA wheel at run time and exercises the `device="cuda"` training + inference path; the job fails when the runner has no visible CUDA device, so a green run means the GPU tests ran |
 
-`deep.yml` is non-required by design (its `paths:` filter is safe precisely because it never
-gates). `deep-gpu.yml` is **non-required by construction**: it is triggered only by
-`workflow_dispatch` — never `pull_request` or `push` — so it never reports a status on a PR and
-therefore can never become a required merge check. To run the GPU leg, dispatch it against a
-self-hosted runner labeled `self-hosted` + your GPU label (default `gpu`), choosing the CUDA
-channel (`cu126` / `cu124` / `cu128`) that matches the runner's driver.
+`deep.yml` is non-required by design. Its `paths:` filter is safe precisely because it never
+gates.
+
+`deep-gpu.yml` is **non-required by construction**. Only `workflow_dispatch` triggers it, and never
+`pull_request` or `push`. It therefore never reports a status on a pull request, and it can never
+become a required merge check.
+
+To run the GPU job, do these steps:
+
+1. Dispatch `deep-gpu.yml` against a self-hosted runner. Its labels are `self-hosted` and your GPU
+   label (default `gpu`).
+2. Choose the CUDA channel (`cu126`, `cu124` or `cu128`) that matches the driver of the runner.
 
 ### Reference on public labeled traces
 
 Tether ships no trained model, so no reference model exists to compare with. The reference is a
-public labeled set instead ([ADR-0098](../adr/0098-the-pysmacks-labels-are-the-deep-classifier-reference.md),
-\#759): the traces file of the PySMACKS tutorial record (Zenodo
-[10.5281/zenodo.21793247](https://doi.org/10.5281/zenodo.21793247), CC0-1.0). A person marked
-frame ranges of 123 traces as `FRET`, `DO` (donor only) or `AO` (acceptor only). Each range is one
-sample: `FRET` is accept, `DO` and `AO` are reject (149 ranges, 52 accept).
-`schema/deep_classifier_reference.json` holds the split (by trace, 37 of the 123 traces are the
-test part), the training seed, the metric and the floor.
+public labeled set instead
+([ADR-0098](../adr/0098-the-pysmacks-labels-are-the-deep-classifier-reference.md), \#759). It is
+the traces file of the PySMACKS tutorial record (Zenodo
+[10.5281/zenodo.21793247](https://doi.org/10.5281/zenodo.21793247), CC0-1.0).
+
+A person marked frame ranges of 123 traces as `FRET`, `DO` (donor only) or `AO` (acceptor only).
+Each range is one sample. `FRET` is accept, and `DO` and `AO` are reject (149 ranges, 52 accept).
+`schema/deep_classifier_reference.json` holds the split, the training seed, the metric and the
+floor. The split is by trace: 37 of the 123 traces are the test part.
 
 The nightly `deep / smoke` job trains the model once, at the default hyperparameters, and checks
 two things:
 
-- **Frozen numbers.** The loss of each epoch, the score of each test range and the metrics equal the
-  [committed golden file](https://github.com/bioedca/tether/blob/main/tests/golden/deep/pysmacks_classifier.json)
-  within a relative limit measured in ten runs on GitHub runners. A deliberate change runs `python scripts/update_deep_golden.py` in the deep env
-  (with `TETHER_REFERENCE_DOWNLOAD=1` when the PySMACKS traces are not cached yet, or it stops
-  with exit 2) and pastes the old/new table, with a `Cause:` line, in the pull request (the rule of the
-  self-drift suite, ADR-0080).
-- **Accuracy floor.** The area under the ROC curve on the test part must reach the floor, which
-  sits below the scores of ten training seeds by three standard deviations of those scores. A
-  model that predicts the majority class gets 0.5 and fails it.
+- **Frozen numbers.** The job compares the loss of each epoch, the score of each test range and
+  the metrics with the
+  [committed golden file](https://github.com/bioedca/tether/blob/main/tests/golden/deep/pysmacks_classifier.json).
+  They must be equal within a relative limit. That limit was measured in ten runs on GitHub
+  runners.
+- **Accuracy floor.** The area under the ROC curve on the test part must reach the floor. The
+  floor sits below the scores of ten training seeds by three standard deviations of those scores.
+  A model that predicts the majority class gets 0.5 and fails it.
 
-The floor says that the default model learns this one human-labeled distinction on CPU. It is
-not a measure of how well the model sorts other data. `deep / ranker` puts the scores of the
-quality ranker on the same split beside it, as a report.
+The floor says that the default model learns this one human-labeled distinction on CPU. It is not
+a measure of how well the model sorts other data. `deep / ranker` puts the scores of the quality
+ranker on the same split beside it, as a report.
 
-## Status and scope
+To change the frozen numbers deliberately, do these steps:
 
-The classifier is optional, the base app is unaffected, the schema is untouched (the substrate
-is read-only over the project file, whose layout is frozen), and every tunable is registered in the
-product specification's table of tunables — the single source of truth.
+1. Run `python scripts/update_deep_golden.py` in the deep environment. Set
+   `TETHER_REFERENCE_DOWNLOAD=1` when the PySMACKS traces are not cached yet. Without it, the
+   script then stops with exit 2.
+2. Paste the old/new table, with a `Cause:` line, in the pull request. This is the rule of the
+   self-drift suite (ADR-0080).
+
+### Status and scope
+
+The load-bearing requirement comes from the
+[internal product specification](https://github.com/bioedca/tether/blob/main/docs/PRD.md). It
+reads: *"A deep classifier trains on the shared label store and is optional: the CPU base app is
+unaffected"*.
+
+- The classifier is a **terminal optional add-on** and a strict superset of the CPU app. The CPU
+  base app is unaffected.
+- The schema is untouched. The dataset code only reads the project file, whose layout is frozen.
+- Every tunable is registered in the table of tunables of the product specification, the single
+  source of truth.
 
 ## References
 
