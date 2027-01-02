@@ -55,8 +55,10 @@ BINDINGS: dict[str, tuple[str, ...] | None] = {
     "Condition validation": ("tether.gui.conditions",),
     "Deep-LASI import": ("tether.gui.deeplasi_wizard_ui",),
     "Native extraction": ("tether.project.extract", "tether.gui.extraction"),
-    "Batch pipeline": ("tether.project.batch",),
-    "Corrections": ("tether.project.correct",),
+    # The queue of the Prepare section (#645) runs through tether.services.batch.
+    "Batch pipeline": ("tether.services.batch",),
+    # The correction pass (#360) and the Factor review dock run through these services.
+    "Corrections": ("tether.services.corrections", "tether.services.correction_evidence"),
     # The Ranker dock pre-sorts (#639) and keeps the condition's model (#640) through
     # tether.services.ranking.
     "Quality ranker": ("tether.services.ranking",),
@@ -74,6 +76,12 @@ UNBOUND: dict[str, str] = {}
 
 #: The planned-panel sentence on the two site pages, which the panel's PR removes.
 PLANNED_PANEL = "movie panel, which reaches the application"
+
+#: Claims that the application has outgrown (#2645), each with the entry that made it false.
+RETIRED_CLAIMS = {
+    "extraction runs from the command line": "Native extraction",
+    "one trace at a time": "Whole-project idealization",
+}
 
 
 def _is_type_checking(test: ast.expr) -> bool:
@@ -223,20 +231,33 @@ def test_the_movie_panel_is_described_as_it_is(page: Path) -> None:
         )
 
 
+@pytest.mark.parametrize("page", [README, LANDING], ids=lambda p: p.name)
+def test_the_summary_names_no_limit_the_application_has_outgrown(page: Path) -> None:
+    flat = _flat(page.read_text(encoding="utf-8"))
+    imports = _gui_imports()
+    stale = [c for c, label in RETIRED_CLAIMS.items() if _in_application(label, imports)]
+    assert not [claim for claim in stale if claim in flat], f"{page.name} disagrees with its list"
+
+
 def test_the_guards_see_the_wording_they_replaced() -> None:
     """An absence check is worthless unless presence is shown, so the retired wording is pinned."""
     old = "a PySide6 shell with an embedded **napari** movie\n  panel and a fast trace dock"
     assert "embedded napari movie panel" in _flat(old)
     old_list = "## What it does\n\n### In the application today\n\n- **Movie panel** — embedded\n"
     assert _groups(old_list)[IN_APP] == ["Movie panel"]
-    # A feature the application does not run shows that the import check can say "not in the
-    # application"; the movie panel has been in since #356, the round trip since #357 and
-    # native extraction since the Prepare page (#350).
-    assert not _in_application("Batch pipeline", _gui_imports())
-    assert _in_application("Native extraction", _gui_imports())
-    assert _in_application("Trace ⇄ movie round trip", _gui_imports())
-    assert _in_application("Movie panel", _gui_imports())
-    assert _in_application("Analysis plots", _gui_imports())
+    old_summary = "It fits one trace\nat a time. Extraction runs from the [command line](cli.md)."
+    assert all(claim in _flat(old_summary) for claim in RETIRED_CLAIMS)
+    imports = _gui_imports()
+    # Without the service that the queue imports, the import check says "not in the
+    # application". The movie panel has been in since #356, the round trip since #357, native
+    # extraction since the Prepare page (#350) and the batch pipeline since its queue (#645).
+    without = {n for n in imports if not n.startswith("tether.services.batch")}
+    assert not _in_application("Batch pipeline", without)
+    assert _in_application("Batch pipeline", imports)
+    assert _in_application("Native extraction", imports)
+    assert _in_application("Trace ⇄ movie round trip", imports)
+    assert _in_application("Movie panel", imports)
+    assert _in_application("Analysis plots", imports)
 
 
 def test_a_type_only_import_is_not_a_gui_import() -> None:
