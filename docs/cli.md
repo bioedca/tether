@@ -3916,8 +3916,8 @@ the condition also gets the next free number, such as `_2`.
 
 **The parity mark.** Some families have no check that compares their fits with an independent
 result. The line of each fit of such a family ends in `no parity evidence`. Each family that a scan
-can fit now has a check, so no family of a scan has this mark
-([what each fit can be used for](reference/exports.md#what-each-fit-can-be-used-for)).
+can fit now has a check, so no family of a scan has this mark. See
+[what each fit can be used for](reference/exports.md#what-each-fit-can-be-used-for).
 
 **The scores.** The line of each candidate gives its score and the type of the score. `best` marks
 the largest score among the fits of one scan, one condition and one family that read the same
