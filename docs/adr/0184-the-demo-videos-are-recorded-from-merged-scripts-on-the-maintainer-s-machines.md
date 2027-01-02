@@ -34,7 +34,8 @@ the project make, store, show and update the videos, and which facts limit that?
 ## Considered options
 
 - **The recording machine: the Mac mini or izel.** izel is a Linux laptop of the maintainer. On
-  2027-01-01 it had too little free memory to start a run, and no recorder for a private session.
+  2027-01-01 it had too little free memory to start a run. It also had no recorder that is known to
+  record a private session.
 - **The render: on the recording machine or in a cloud session.** A cloud render needs each raw
   recording to leave the machine.
 - **The recording: an agent with a step list, or a person with OBS.** A person must do the
@@ -107,8 +108,9 @@ text. CC BY 4.0 asks for these three. The citation is the paper of the data: Wan
 On macOS, the menus of Tether are in the menu bar of the screen and not in the window. A step that
 shows a menu also records the part of the menu bar with the menus of Tether, and no more of it.
 
-Two programs that are already on izel are not selected. GPU Screen Recorder 6.2.0 reads a real
-monitor through the kernel, and a private session has none. OBS Studio 33.0.3 stays the fallback.
+Two programs that are already on izel are not selected, and neither was tried. GPU Screen Recorder
+6.2.0 reads a real monitor through the kernel or asks the desktop portal. Its documentation reports
+a delay with the portal on Sway. OBS Studio 33.0.3 stays the fallback.
 
 ### Conditions for the voice service
 
@@ -151,6 +153,7 @@ documentation service that `AGENTS.md` names. "Search" is a web search that quot
 | License of FFmpeg | LGPL 2.1 or later. "you must upgrade FFmpeg's license to GPL" to use x264. `ffmpeg -L` prints the license of a build. #1581 records it for the build of the Mac mini. | The same documentation. |
 | Permission on macOS | The application that starts the recorder needs the Screen Recording permission. Third-party guides say that macOS asks again about each month. No page of Apple was found that says so. | Search: `prequel.sh` and `lazur.app`, for macOS 26. |
 | Recorder of izel | wf-recorder records a compositor that supports `wlr-screencopy-v1` and `xdg-output`, and `-o` selects one output. The license is MIT. izel has Sway 1.12. No recording was tried. | The README of `ammen99/wf-recorder` through Context7. Search: the Arch Linux package page, 0.6.0. A read-only look at the machine on 2027-01-01. |
+| GPU Screen Recorder on Sway | A recording of a monitor on Wayland uses a helper with root access. The portal needs no root access, and the documentation reports a delay with it on wlroots and Sway. The case of a private session was not found. | Search: the README of the project, in copies on GitHub and PolyGit. |
 | ElevenLabs and a public video | The help page says that a paid plan includes a commercial license, and that the content can be used "commercially, and indefinitely". The terms say that "you retain all rights in and to your Output", except as the terms expressly say. The limit to output "combined with other material" is in the part for sound effects. No clause was found that refuses CC BY 4.0 for speech. The full terms were not read. | The help page "Can I publish the content I generate on the platform?" through Context7. Search: the Terms of Service (Non-EEA), last updated 2026-10-09, and the ElevenCreative Terms. |
 | What ElevenLabs does with the text | It can use the data of an account to improve its models. A setting of the account turns that off for new data. The mode that keeps no text is for enterprise customers only, so the service keeps a history of the requests. | The pages "Is my data used to improve ElevenLabs' AI models?" and "Zero Retention Mode" through Context7. |
 | Limits of GitHub Pages | A published site "may be no larger than 1 GB". A deployment stops after 10 minutes. The soft limit of the traffic is 100 GB each month. GitHub refuses a file of more than 100 MiB in ordinary Git, and `gh-pages` is ordinary Git. | The pages "GitHub Pages limits" and "About large files on GitHub" through Context7. |
