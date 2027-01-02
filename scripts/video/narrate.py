@@ -171,16 +171,25 @@ def digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:16]
 
 
+def read_record(folder: Path, name: str) -> dict:
+    """Return a JSON record of an earlier run, or nothing when no run finished it."""
+    try:
+        return json.loads((folder / f"{name}.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
 def dictionary_locator(terms: dict[str, str], sounds: Path) -> dict[str, str]:
     """Upload the pronunciation dictionary, or find the upload of the same terms again."""
-    record = sounds / f"dictionary-{digest(terms)}.json"
-    if not record.exists():
+    name = f"dictionary-{digest(terms)}"
+    locator = read_record(sounds, name)
+    if not locator:
         rules = [{"type": "alias", "string_to_replace": t, "alias": a} for t, a in terms.items()]
         body = {"name": f"tether-{digest(terms)}", "rules": rules}
         made = post("/v1/pronunciation-dictionaries/add-from-rules", body)
         locator = {"pronunciation_dictionary_id": made["id"], "version_id": made["version_id"]}
-        record.write_text(json.dumps(locator), encoding="utf-8")
-    return json.loads(record.read_text(encoding="utf-8"))
+        (sounds / f"{name}.json").write_text(json.dumps(locator), encoding="utf-8")
+    return locator
 
 
 def make_sounds(texts: dict[str, str], voice: str, folder: Path, sounds: Path, dry: bool) -> None:
@@ -190,7 +199,7 @@ def make_sounds(texts: dict[str, str], voice: str, folder: Path, sounds: Path, d
     settings = tomllib.loads((ROOT / SETTINGS).read_text(encoding="utf-8"))
     terms = tomllib.loads((ROOT / DICTIONARY).read_text(encoding="utf-8"))["terms"]
     voice = voice or settings["voice"]
-    if not re.fullmatch(r"[A-Za-z0-9]+", voice):
+    if not dry and not re.fullmatch(r"[A-Za-z0-9]+", voice):
         raise NarrationError(f"{SETTINGS} names no voice. Give its id with --voice.")
     todo = {}
     for name, text in texts.items():
@@ -199,14 +208,12 @@ def make_sounds(texts: dict[str, str], voice: str, folder: Path, sounds: Path, d
             "model_id": settings["model"],
             "voice_settings": settings["voice_settings"],
         }
-        spoken = {term: alias for term, alias in terms.items() if term in text}
+        spoken = {
+            t: a for t, a in terms.items() if re.search(rf"(?<!\w){re.escape(t)}(?!\w)", text)
+        }
         made_from = digest([body, voice, settings["output_format"], spoken])
-        record = folder / f"{name}.json"
-        if (
-            not record.exists()
-            or not (folder / f"{name}.mp3").exists()
-            or json.loads(record.read_text(encoding="utf-8"))["made_from"] != made_from
-        ):
+        made = read_record(folder, name).get("made_from")
+        if made != made_from or not (folder / f"{name}.mp3").exists():
             todo[name] = (body, made_from)
     count = sum(len(body["text"]) for body, _ in todo.values())
     print(f"{len(todo)} of {len(texts)} texts to send, {count} characters of speech.")
@@ -246,7 +253,7 @@ def speak(video: str, voice: str, sounds: Path, dry: bool) -> None:
 
 def sample(page: str, text: str, voice: str, sounds: Path, dry: bool) -> None:
     """Make the sound of one passage of a merged page."""
-    source = re.sub(r"\[([^\]]*)\]\([^)]*\)|[*`]", r"\1", merged(page) or "")
+    source = re.sub(r"[*`]", "", re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", merged(page) or ""))
     text = " ".join(text.split())
     if not text or text not in " ".join(source.split()):
         raise NarrationError(f"{page} of the default branch does not have this text.")
@@ -266,8 +273,7 @@ def step_sound(step: Step, folder: Path | None) -> tuple[dict, float]:
     if folder is None:
         ends = [(i + 1) / CHARACTERS_PER_S for i in range(len(step.text))]
         return {"characters": list(step.text), "character_end_times_seconds": ends}, ends[-1]
-    record = folder / f"{step.id}.json"
-    made = json.loads(record.read_text(encoding="utf-8")) if record.exists() else {}
+    made = read_record(folder, step.id)
     if made.get("text") != step.text:
         raise NarrationError(f"The step {step.id!r} has no sound of its current text. Run speak.")
     return made["times"], made["times"]["character_end_times_seconds"][-1]
@@ -381,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             out = args.out or ROOT / "docs/videos" / args.video
             write_texts(args.video, args.sounds, out)
-    except (NarrationError, OSError) as error:
+    except (NarrationError, OSError, tomllib.TOMLDecodeError) as error:
         print(f"narrate: {error}", file=sys.stderr)
         return 1
     return 0

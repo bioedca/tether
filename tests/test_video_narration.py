@@ -55,7 +55,7 @@ def copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     shutil.copy(SAMPLE.with_name("steps.toml"), video)
     for path in (narrate.DICTIONARY, narrate.SETTINGS):
         shutil.copy(_REPO / path, root / path)
-    (root / "page.md").write_text("Tether shows [smFRET](x.md)\n**traces**.\n", encoding="utf-8")
+    (root / "page.md").write_text("Tether shows [`smFRET`](x.md)\n**traces**.\n", encoding="utf-8")
     git(tmp_path, "init", "-q", "-b", "main", str(root))
     git(root, "add", ".")
     git(root, "commit", "-q", "-m", "sample")
@@ -162,11 +162,19 @@ def test_the_captions_take_their_times_from_the_sound(
 
 
 def test_each_request_has_the_dictionary_and_an_old_sound_is_not_sent_again(
-    copy: Path, tmp_path: Path, sent: list[tuple[str, dict]]
+    copy: Path,
+    tmp_path: Path,
+    sent: list[tuple[str, dict]],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """One upload serves each step. A new term that no step has sends no speech again."""
+    """One upload serves each step. A changed term that no step has sends no speech again.
+
+    The sample has "smFRET", and the service does not replace "FRET" inside that word.
+    """
     command = ["speak", "sample", "--sounds", str(tmp_path / "sounds"), "--voice", "abc"]
-    assert narrate.main([*command, "--dry-run"]) == 0
+    assert narrate.main([*command[:-2], "--dry-run"]) == 0, "the count needs no voice"
+    assert "3 of 3 texts to send" in capsys.readouterr().out
+    assert narrate.main(command[:-2]) == 1
     assert sent == []
     assert narrate.main(command) == 0
     upload, *speech = sent
@@ -176,15 +184,24 @@ def test_each_request_has_the_dictionary_and_an_old_sound_is_not_sent_again(
     assert [body["pronunciation_dictionary_locators"] for _, body in speech] == [[locator]] * 3
     assert all("/abc/with-timestamps" in path for path, _ in speech)
     assert all(body["model_id"] == "eleven_multilingual_v2" for _, body in speech)
-    with (copy / narrate.DICTIONARY).open("a", encoding="utf-8") as file:
-        file.write('dwell = "dwell"\n')
+    dictionary = copy / narrate.DICTIONARY
+    terms_text = dictionary.read_text(encoding="utf-8")
+    assert '\nFRET = "fret"\n' in terms_text
+    dictionary.write_text(
+        terms_text.replace('\nFRET = "fret"\n', '\nFRET = "frett"\ndwell = "dwell"\n'),
+        encoding="utf-8",
+    )
     git(copy, "commit", "-aqm", "term")
     git(copy, "push", "-q", narrate.REPOSITORY, "main")
     assert narrate.main(command) == 0
     assert len(sent) == 4
-    (tmp_path / "sounds" / "sample" / f"{IDS[1]}.mp3").unlink()
+    # A lost sound, and a record that an interrupted run did not finish, are made again.
+    sound = tmp_path / "sounds" / "sample" / f"{IDS[1]}.mp3"
+    sound.unlink()
+    sound.with_name(f"{IDS[2]}.json").write_text('{"made_from": ', encoding="utf-8")
     assert narrate.main(command) == 0
-    assert (tmp_path / "sounds" / "sample" / f"{IDS[1]}.mp3").exists()
+    assert sound.exists()
+    assert [body["text"] for _, body in sent[-2:]] == [body["text"] for _, body in speech[1:]]
 
 
 @pytest.mark.parametrize(
