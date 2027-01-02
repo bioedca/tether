@@ -142,7 +142,8 @@ class Driver:
         return [w for w in shown if w is not self.pointer]
 
     def _widgets(self, tops: list[QtWidgets.QWidget]) -> list[QtWidgets.QWidget]:
-        found = [w for top in tops for w in (top, *top.findChildren(QtWidgets.QWidget))]
+        every = [w for top in tops for w in (top, *top.findChildren(QtWidgets.QWidget))]
+        found = list(dict.fromkeys(every))  # a dialog is also a child of its parent window
         self._kept.update(found)
         return found
 
@@ -340,6 +341,8 @@ class Driver:
 
     def run(self, steps: tuple[Step, ...], lengths: list[float], start: float) -> Iterator[float]:
         """Do all steps from a time of the clock. Each ``yield`` is a time to wait, in seconds."""
+        while (left := start - self._clock()) > 0:
+            yield left
         for number, (step, length) in enumerate(zip(steps, lengths, strict=True), 1):
             try:
                 yield from self._step(step, start, start + length)

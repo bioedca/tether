@@ -176,6 +176,33 @@ def test_the_driver_does_an_action(window, tmp_path: Path, actions: str, expect:
     assert hands.records == [{"id": "s", "start": 0.0, "end": 9.0}]
 
 
+def test_a_control_of_a_second_window_is_found_one_time(window, tmp_path: Path) -> None:
+    dialog = QtWidgets.QDialog(window)  # it does not block the window, as the Idealize dialog
+    later = QtWidgets.QPushButton("Later", dialog, checkable=True)
+    dialog.move(window.pos())
+    dialog.show()
+    play(
+        window,
+        steps_of(
+            tmp_path,
+            one('{ do = "click", control = "Later" }', '{ control = "Later", state = "checked" }'),
+        ).steps,
+    )
+    assert later.isChecked()
+
+
+def test_the_first_step_waits_for_its_start(window, tmp_path: Path) -> None:
+    now = [0.0]
+    hands = driver.Driver(window, clock=lambda: now[0])
+    script = hands.run(steps_of(tmp_path, STEP).steps, [4.0], start=1.0)
+    place = hands.pointer.pos()
+    assert next(script) == 1.0  # the export cuts this second, so no action can be in it
+    assert hands.pointer.pos() == place
+    now[0] = 1.0
+    assert next(script) < 0.1
+    hands.pointer.close()
+
+
 def test_the_record_gives_the_place_of_a_zoom(window, tmp_path: Path) -> None:
     text = STEP + 'zoom = { control = "Go" }\nterms = ["FRET"]\n'
     (found,) = play(window, steps_of(tmp_path, text).steps).records
