@@ -1584,6 +1584,31 @@ def _layer_fits(
     return tuple(out)
 
 
+def _empty_layers(
+    project: str | PathLike[str], series: Sequence[PlotSeries], *, include_rejected: bool
+) -> list[str]:
+    """Name each of ``series`` that curation leaves with no molecule (#2656).
+
+    A selection that cannot be read is passed over: the population function refuses it, and that
+    refusal names the layer.
+    """
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.labels import curation_filter_mask  # noqa: PLC0415
+
+    molecules = read_molecules(project)
+    keep = curation_filter_mask(molecules, include_rejected=include_rejected)
+    kept = {_text(k) for k in molecules["molecule_key"][keep]}
+    out = []
+    for entry in series:
+        with contextlib.suppress(ValueError, KeyError):
+            [wanted] = selected_keys(project, [entry.selection])
+            if not (kept if wanted is None else kept & wanted):
+                out.append(
+                    f"Layer {entry.label!r} has no molecule that the plot can draw after curation."
+                )
+    return out
+
+
 def _refused_models(spec: PlotSpec, series: Sequence[PlotSeries]) -> str | None:
     """Say why the plot cannot read the model that each of ``series`` names, or ``None``."""
     without = [repr(entry.label) for entry in series if entry.model is None]
@@ -2343,10 +2368,11 @@ def compose_plot(
     ``ValueError`` or ``KeyError`` that the population function or the renderer refused with —
     rather than a figure; a refusal after the stale counts were made still carries them in
     ``staleness``. A series of an analysis set with no molecule in ``project`` is refused too, and
-    one with some in other projects is drawn with a warning (#2623). Raises `KeyError` for a
-    ``plot_id`` that is not in [`PLOTS`][], and `ValueError` for an ``efficiency`` that is not
-    one of [`EFFICIENCIES`][], a setting that [`check_settings`][] refuses, or a ``model_name``
-    beside series with their own.
+    one with some in other projects is drawn with a warning (#2623). A plot that reads a model is
+    refused when curation leaves a series with no molecule, and ``missing`` names the series
+    (#2656). Raises `KeyError` for a ``plot_id`` that is not in [`PLOTS`][], and `ValueError` for an
+    ``efficiency`` that is not one of [`EFFICIENCIES`][], a setting that [`check_settings`][]
+    refuses, or a ``model_name`` beside series with their own.
 
     A plot that reads a model reads ``model_name`` with ``states`` for each series, or the
     ``model`` that each series names (#2225). A series with a molecule that its model does not
@@ -2418,13 +2444,9 @@ def compose_plot(
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
+        empty = _empty_layers(project, series, include_rejected=include_rejected)
         lacking = [fit.warning() for fit in fits if fit.n_without_fit]
-        if any(fit.n_without_fit == fit.n_molecules for fit in fits):
-            empty = [
-                f"Layer {fit.label!r} has no molecule that the plot can draw after curation."
-                for fit in fits
-                if not fit.n_molecules
-            ]
+        if empty or any(fit.n_without_fit == fit.n_molecules for fit in fits):
             missing = f"{spec.title} cannot be drawn. {' '.join(empty + lacking)}"
             return PlotOutcome(plot_id, missing=missing, staleness=staleness)
         warnings = tuple(lacking)
