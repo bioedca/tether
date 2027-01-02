@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The wait and the read of the hand-off check in the upgrade smoke (issue #2639).
+"""The wait and the read of the hand-off check in the upgrade smoke (issues #2639, #2772).
 
 ``handoff()`` of ``packaging/scripts/upgrade_smoke.sh`` starts the update helper, waits for its
 result line and then closes the Tether that the helper started again. That Tether removes the
@@ -64,9 +64,13 @@ def _handoff_source() -> str:
 
 
 def _run_handoff(
-    folder: Path, runner_os: str, *, written: int, removed: int
+    folder: Path, runner_os: str, *, written: int, removed: int, read: str = ""
 ) -> subprocess.CompletedProcess[str]:
-    """Run ``line="$(handoff 5)"`` as the script does, and print the line."""
+    """Run ``line="$(handoff 5)"`` as the script does, and print the line.
+
+    *read* is a stand-in for ``tr``, which reads the result file. Without one, ``tr`` is the
+    real program.
+    """
     bash = shutil.which("bash")
     if bash is None:
         if sys.platform.startswith("linux"):
@@ -77,7 +81,7 @@ def _run_handoff(
     script = folder / "run.sh"
     # LF line endings on every OS: bash reads a CR as part of the command word.
     script.write_text(
-        settings + _STAND_INS + _handoff_source() + call, encoding="utf-8", newline="\n"
+        settings + _STAND_INS + read + _handoff_source() + call, encoding="utf-8", newline="\n"
     )
     return subprocess.run(
         [bash, script.name],
@@ -111,3 +115,32 @@ def test_a_helper_that_writes_nothing_fails_after_40_minutes(tmp_path: Path) -> 
     assert "the update helper wrote no result in 40 minutes" in done.stderr
     assert int((tmp_path / "clock.txt").read_text()) == 40 * 60 * 10
     assert not (tmp_path / "closed.txt").exists()
+
+
+def test_a_result_that_goes_before_the_read_ends_the_wait(tmp_path: Path) -> None:
+    read = 'tr() { rm -f "$result_u"; return 1; }\n'
+    done = _run_handoff(tmp_path, "Linux", written=26, removed=-1, read=read)
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "the update result was removed before it was read" in done.stderr
+    assert "wrote no result" not in done.stderr
+    assert int((tmp_path / "clock.txt").read_text()) <= 26 + 10
+
+
+@pytest.mark.parametrize("held", [1, 300])
+def test_a_read_that_fails_while_the_file_is_there_is_tried_again(
+    tmp_path: Path, held: int
+) -> None:
+    # Another program holds the file for a time, as on Windows.
+    read = f'tr() {{ [ "$clock" -ge {26 + held} ] || return 1; command tr "$@"; }}\n'
+    done = _run_handoff(tmp_path, "Windows", written=26, removed=-1, read=read)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "updated 1.0.0 \n"
+
+
+def test_a_result_that_can_never_be_read_ends_the_wait_after_60_s(tmp_path: Path) -> None:
+    done = _run_handoff(tmp_path, "Windows", written=26, removed=-1, read="tr() { return 1; }\n")
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "the update result is there, but it could not be read in 60 s" in done.stderr
+    assert int((tmp_path / "clock.txt").read_text()) <= 26 + 610

@@ -179,13 +179,23 @@ handoff() {
   # $1: the installer timeout in seconds. Waits up to 40 minutes for the result line, and
   # prints only that line (MSYS2_ARG_CONV_EXCL is "*" on Windows, so /F stays /F). The
   # helper starts Tether again right after it wrote the line, and Tether removes the file
-  # when it shows the report. So look often, and read the line at once (issue #2639).
-  local line="" found=""
+  # when it shows the report. So look often, and read the line at once (issue #2639). A
+  # read that fails while the file is there is tried again for 60 s, because another
+  # program can hold the file on Windows. A file that was seen does not come back once it
+  # is gone, so that ends the wait (issue #2772).
+  local line="" found="" failed=0
   rm -f "$result_u"
   "$py" packaging/scripts/handoff_smoke.py --installer "$installer_arg" --prefix "$prefix" \
     --version "$version" --result "$result" --install-timeout "$1" >&2
   for _ in $(seq 1 4800); do
-    if [ -f "$result_u" ] && line="$(tr -d '\r' < "$result_u")"; then found=1; break; fi
+    if [ -f "$result_u" ]; then
+      if line="$(tr -d '\r' < "$result_u")"; then found=1; break; fi
+      failed=$((failed + 1))
+      test "$failed" -lt 120 || {
+        echo "the update result is there, but it could not be read in 60 s" >&2; exit 1; }
+    elif [ "$failed" -gt 0 ]; then
+      echo "the update result was removed before it was read" >&2; exit 1
+    fi
     sleep 0.5
   done
   test -n "$found" || { echo "the update helper wrote no result in 40 minutes" >&2; exit 1; }
