@@ -2247,11 +2247,12 @@ checksum of each evidence file, not its folder. So Tether refuses for each file 
 name and its checksum, in any folder. A hard link needs only the checksum, because it can have
 another name. A file that has the name but other content is not evidence.
 
-`tether correct bleedthrough` or `tether correct approve` can record a file while this command
-runs. So Tether does not replace a file at that time: it waits for some seconds, and then it
-stops with exit code `1`. Try again, or give a new name. For this, the three commands use a hidden
-`.<file>.evidence.guard` file beside the project. Leave it there, as Tether uses it again. If you
-cannot write in the folder of the project, this command makes new files and replaces none.
+`tether correct bleedthrough`, `tether correct approve` or `tether approve` can record a file
+while this command runs. So Tether does not replace a file at that time: it waits for some
+seconds, and then it stops with exit code `1`. Try again, or give a new name. For this, the four
+commands and **Save report…** use a hidden `.<file>.evidence.guard` file beside the project. Leave
+it there, as Tether uses it again. If you cannot write in the folder of the project, this command
+makes new files and replaces none.
 
 If you give `--report` a symbolic link, the approval stores the name of the file that the link
 leads to. Tether refuses a given report with an image that is a symbolic link.
