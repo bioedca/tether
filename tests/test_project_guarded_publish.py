@@ -2225,10 +2225,10 @@ def test_two_threads_that_nest_two_projects_in_opposite_orders_both_end(tmp_path
         _write_an_attribute(path, lambda: None)
 
 
-@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires POSIX fork")
 def test_a_forked_child_can_take_a_transition_lock_that_a_thread_of_its_parent_has(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A real fork where the system has one; Windows has none, so the reset runs here alone."""
     path = tmp_path / "x.tether"
     held, release = threading.Event(), threading.Event()
 
@@ -2237,14 +2237,26 @@ def test_a_forked_child_can_take_a_transition_lock_that_a_thread_of_its_parent_h
             held.set()
             release.wait(timeout=30)
 
+    def is_free() -> bool:
+        return correction_states._transition_lock(path).acquire(blocking=False)
+
     holder = threading.Thread(target=hold, daemon=True)
     holder.start()
     assert held.wait(timeout=30)
-    pid = os.fork()
-    if pid == 0:  # pragma: no cover - the exit status is the result
-        os._exit(0 if correction_states._transition_lock(path).acquire(blocking=False) else 1)
-    _, status = os.waitpid(pid, 0)
-    assert not correction_states._transition_lock(path).acquire(blocking=False)  # still held here
+    if hasattr(os, "fork"):
+        pid = os.fork()
+        if pid == 0:  # pragma: no cover - the exit status is the result
+            os._exit(0 if is_free() else 1)
+        _, status = os.waitpid(pid, 0)
+        free_in_child = os.waitstatus_to_exitcode(status) == 0
+    else:
+        with monkeypatch.context() as child:
+            for name in ("_TRANSITION_LOCKS", "_TRANSITION_LOCKS_GUARD"):
+                child.setattr(correction_states, name, getattr(correction_states, name))
+            correction_states._reset_transition_locks()
+            free_in_child = is_free()
+            correction_states._transition_lock(path).release()
+    assert not is_free()  # the thread of this process still has it
     release.set()
     holder.join(timeout=30)
-    assert os.waitstatus_to_exitcode(status) == 0
+    assert free_in_child
