@@ -2567,17 +2567,17 @@ def _save_composition_request(args: argparse.Namespace) -> SaveCompositionReques
 
 
 def _run_save_composition(args: argparse.Namespace) -> int:
-    """Handle ``tether save-composition``; exit 2 on a refused request, 1 on a failed write."""
+    """Handle ``tether save-composition``; exit 2 on a refused request, 1 on a failed write.
+
+    Each line is escaped where it is not printable (``_printable_lines``, #2626).
+    """
     try:
         result: SaveCompositionResult = run_service(_save_composition_request(args))
-    except RequestRefused as exc:
-        print(f"tether save-composition: {exc}", file=sys.stderr)
-        return 2
-    except CommandFailed as exc:
-        print(f"tether save-composition: {exc}", file=sys.stderr)
-        return 1
+    except (RequestRefused, CommandFailed) as exc:
+        print(*_printable_lines([f"tether save-composition: {exc}"]), file=sys.stderr)
+        return 2 if isinstance(exc, RequestRefused) else 1
     labels = ", ".join(s.label for s in result.composition.series)
-    print(f"{result.path}: {result.composition.plot} over {labels}")
+    print(*_printable_lines([f"{result.path}: {result.composition.plot} over {labels}"]))
     return 0
 
 
@@ -2610,26 +2610,30 @@ def _open_composition_warnings(
 
 
 def _run_open_composition(args: argparse.Namespace) -> int:
-    """Handle ``tether open-composition``; exit 1 when a series cannot be drawn."""
+    """Handle ``tether open-composition``; exit 1 when a series cannot be drawn.
+
+    Each line is escaped where it is not printable (``_printable_lines``, #2626), and each
+    series that cannot be drawn keeps its own line.
+    """
     try:
         request = _open_composition_request(args)
         result: OpenCompositionResult = run_service(request)
     except RequestRefused as exc:
-        print(f"tether open-composition: {exc}", file=sys.stderr)
+        print(*_printable_lines([f"tether open-composition: {exc}"]), file=sys.stderr)
         return 2
     composition = result.composition
-    print(f"{result.path}: {composition.plot} of {composition.project_path}")
+    lines = [f"{result.path}: {composition.plot} of {composition.project_path}"]
     if composition.model_name is not None:
-        print(f"  model: {composition.model_name}")
+        lines.append(f"  model: {composition.model_name}")
     for name, value in composition.states:
-        print(f"  {name}: {value}")
+        lines.append(f"  {name}: {value}")
     if composition.efficiency != "apparent":
-        print(f"  efficiency: {composition.efficiency} E")
+        lines.append(f"  efficiency: {composition.efficiency} E")
     rate_unit = dict(composition.settings).get("rate_unit")
     if rate_unit is not None:
-        print(f"  rates: {'per frame' if rate_unit == 'frame' else 'in s^-1'}")
+        lines.append(f"  rates: {'per frame' if rate_unit == 'frame' else 'in s^-1'}")
     if composition.include_rejected:
-        print("  rejected molecules: included")
+        lines.append("  rejected molecules: included")
     gone = dict(result.missing)
     for series in composition.series:
         n = (
@@ -2643,17 +2647,18 @@ def _run_open_composition(args: argparse.Namespace) -> int:
             states = "".join(f", {name} {value}" for name, value in series.model.states)
             n += f", model {series.model.name}{states}"
         note = f"  (missing: {gone[series.label]})" if series.label in gone else ""
-        print(f"  series {series.label}: {n}{note}")
+        lines.append(f"  series {series.label}: {n}{note}")
+    print("\n".join(_printable_lines(lines)))
     _print_result_warnings(request, result)
-    failed = False
-    if result.missing:
-        print(f"tether open-composition: {result.message()}", file=sys.stderr)
-        failed = True
+    problems = [f"{label}: {reason}" for label, reason in result.missing]
+    if problems:
+        problems[0] = f"tether open-composition: {problems[0]}"
     for refusal in (result.efficiency_refusal, result.rate_refusal):
         if refusal is not None:
-            print(f"tether open-composition: {refusal}", file=sys.stderr)
-            failed = True
-    return 1 if failed else 0
+            problems.append(f"tether open-composition: {refusal}")
+    for line in _printable_lines(problems):
+        print(line, file=sys.stderr)
+    return 1 if problems else 0
 
 
 #: Exit code of every ``tether`` command that stopped because a person must act
