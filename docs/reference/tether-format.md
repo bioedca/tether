@@ -526,7 +526,7 @@ Later stages change columns of existing rows, and they never change the structur
 
     So read `correction_method` and `/settings/leakage` (`withheld`) to tell the cases apart,
     never this field.
-5. `compute_gamma` withholds the dataset γ below `min_qualifying_traces`
+5. `compute_gamma` withholds the γ of a condition below `min_qualifying_traces`
    (`src/tether/project/gamma.py`), and it resets the processed rows to `NaN`. A leakage
    recomputation that is withheld also resets those rows, because γ was derived from the earlier
    α. A γ pass that withholds stamps `/settings/gamma` with `withheld = True`. A leakage pass that
