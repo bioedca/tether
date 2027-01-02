@@ -292,10 +292,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--recorder", choices=kinds, default=default)
     parser.add_argument("--source", help="name of the screen, as the recorder writes it")
     args = parser.parse_args(argv)
-    if args.source is None:
-        args.source = (
-            "Capture screen 0" if args.recorder == "avfoundation" else os.environ["DISPLAY"]
-        )
+    screens = {"avfoundation": "Capture screen 0", "x11grab": os.environ.get("DISPLAY")}
+    args.source = args.source or screens.get(args.recorder)
+    if not args.source:
+        parser.error(f"{args.recorder} needs the name of the screen, with --source")
     video = args.steps.resolve().parent.name
     folder = args.out.resolve() / video
     target = folder / f"record-{args.scheme}.json"
@@ -307,7 +307,13 @@ def main(argv: list[str] | None = None) -> int:
         lengths = sound_lengths(steps, folder / "sounds.json")
         facts = about()
         folder.mkdir(parents=True, exist_ok=True)
-        NEUTRAL.mkdir()  # it must not exist, so the run removes only its own files
+        try:
+            NEUTRAL.mkdir()  # it must not exist, so the run removes only its own files
+        except FileExistsError:
+            raise RecordError(
+                f"a run uses the demo folder, or a run that was killed left it. "
+                f"If no run is active, remove {NEUTRAL}"
+            ) from None
         made = True
         shutil.copytree(args.data, NEUTRAL, dirs_exist_ok=True)
         raw = folder / f"raw-{args.scheme}.mkv"

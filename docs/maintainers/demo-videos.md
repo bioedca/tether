@@ -110,7 +110,7 @@ The run prepares the application itself, in the same way for each recording:
 | Size of the window | 1824 x 856 pixels, without the title bar |
 | Color scheme | The one of `--scheme` |
 | Trace colors | **Color-blind safe** |
-| Folder | `/tmp/tether-demo`, with a copy of the demo data. The run makes it and removes it. |
+| Folder | `/tmp/tether-demo`, with a copy of the demo data. The run makes it and removes it. After a run that was killed, remove it by hand. |
 | Curator name | `Demo` |
 | Hints, update check, last project | Off |
 
@@ -126,6 +126,8 @@ the two files of a video show one Tether version:
 python scripts/video/record.py docs/videos/sources/<video>/steps.toml \
   --scheme light --data <demo data> --out <recordings>
 ```
+
+With `--recorder wf-recorder`, also give the name of its screen with `--source`.
 
 An agent starts the run and reads its result. The run then does these steps:
 

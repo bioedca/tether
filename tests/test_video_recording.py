@@ -52,6 +52,7 @@ def test_the_sample_has_three_steps() -> None:
     ("old", "new", "message"),
     [
         ("version = 1", "version = 2", "version must be 1"),
+        ("version = 1", "version = true", "version must be 1"),
         ('"one"', '"One"', "`id`"),
         ('"One"', f'"{"x" * 61}"', "more than 60"),
         ('"click"', '"drag"', "unknown `do`"),
@@ -201,6 +202,14 @@ def test_the_rows_of_a_list_are_read(qtbot) -> None:
     assert [text for _, text in driver._rows(view)] == ["mol-0", "mol-1"]
 
 
+def test_an_ampersand_is_a_shortcut_mark_only_where_qt_reads_one(window, qapp) -> None:
+    window.statusBar().showMessage("Opened R&D.tether")
+    qapp.processEvents()
+    texts = driver.Driver(window).texts()
+    assert "Opened R&D.tether" in texts
+    assert "Go" in texts
+
+
 def test_the_first_step_waits_for_its_start(window, tmp_path: Path) -> None:
     now = [0.0]
     hands = driver.Driver(window, clock=lambda: now[0])
@@ -274,6 +283,26 @@ def test_the_recorder_gets_only_the_window(tmp_path: Path) -> None:
     linux = record.recorder_command("x11grab", area, ":7", raw)
     assert linux[linux.index("-i") + 1] == ":7+0,25"
     assert linux[linux.index("-video_size") + 1] == "1824x856"
+
+
+def test_wf_recorder_needs_the_name_of_its_screen(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("DISPLAY", ":0")  # the name of an X11 display, which it cannot use
+    command = [str(tmp_path / "steps.toml"), "--scheme", "light", "--recorder", "wf-recorder"]
+    with pytest.raises(SystemExit):
+        record.main([*command, "--data", str(tmp_path), "--out", str(tmp_path)])
+    assert "--source" in capsys.readouterr().err
+
+
+def test_a_folder_of_an_earlier_run_is_named_and_kept(tmp_path: Path, monkeypatch, capsys) -> None:
+    (tmp_path / "steps.toml").write_text(STEP, encoding="utf-8")
+    neutral = tmp_path / "neutral"
+    neutral.mkdir()
+    monkeypatch.setattr(record, "NEUTRAL", neutral)
+    monkeypatch.setattr(record, "about", dict)
+    command = [str(tmp_path / "steps.toml"), "--scheme", "light", "--source", "x"]
+    assert record.main([*command, "--data", str(tmp_path), "--out", str(tmp_path / "out")]) == 1
+    assert f"remove {neutral}" in capsys.readouterr().err
+    assert neutral.is_dir()
 
 
 def test_the_sounds_must_fit_the_step_list(tmp_path: Path) -> None:

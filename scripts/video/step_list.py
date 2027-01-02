@@ -149,7 +149,7 @@ def load(path: Path) -> StepList:
     except tomllib.TOMLDecodeError as error:
         raise StepListError(f"not TOML: {error}") from error
     _table(data, "the step list", {"version", "step"}, {"project", "windows"})
-    _need(data["version"] == 1, "version must be 1")
+    _need(type(data["version"]) is int and data["version"] == 1, "version must be 1")
     windows = _list(data.get("windows", []), "windows")
     _need(all(w in OTHER_WINDOWS for w in windows), f"windows can only name {OTHER_WINDOWS}")
     project = data.get("project")

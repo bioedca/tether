@@ -82,11 +82,19 @@ def _call(widget: Any, name: str) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _shown(widget: QtWidgets.QWidget, name: str) -> str:
+    """One text of a widget. Qt reads ``&`` as the mark of a shortcut in some widgets only."""
+    marked: tuple[type, ...] = (QtWidgets.QAbstractButton, QtWidgets.QGroupBox, QtWidgets.QMenu)
+    buddy = isinstance(widget, QtWidgets.QLabel) and widget.buddy() is not None
+    text = _call(widget, name)
+    return _plain(text) if buddy or isinstance(widget, marked) else text
+
+
 def _names(widget: QtWidgets.QWidget) -> set[str]:
     """The names of a control. The content of a field is not a name."""
     found = {widget.accessibleName()}
     if not isinstance(widget, _FIELDS):
-        found |= {_plain(_call(widget, "text")), _plain(_call(widget, "title"))}
+        found |= {_shown(widget, "text"), _shown(widget, "title")}
     if isinstance(widget, _FIELDS) and hasattr(widget, "placeholderText"):
         found.add(widget.placeholderText())
     return found - {""}
@@ -207,7 +215,7 @@ class Driver:
                 "toPlainText",
                 "windowTitle",
             )
-            out += [_plain(_call(widget, name)) for name in methods]
+            out += [_shown(widget, name) for name in methods]
             if isinstance(widget, QtWidgets.QAbstractItemView):
                 out += [text for _, text in _rows(widget)]
         return [text for text in out if text]
