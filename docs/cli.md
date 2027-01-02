@@ -3226,7 +3226,7 @@ The stages, in the order of the workflow, and the section of the application tha
 | `traces` | trace generation | Prepare | the project has molecules |
 | `curation` | curation | Curate and correct | no molecule is undecided, or the initial curation was finished |
 | `corrections` | corrections | Curate and correct | the correction state is `ANALYSIS_READY` |
-| `analysis_sets` | analysis sets | Analyze | not available in this version |
+| `analysis_sets` | analysis sets | Analyze | the project has a frozen version of an [analysis set](#tether-set), and no latest version is stale |
 | `fits` | fits | Analyze | the project has a fit and no fit is stale, or it has only candidates of a model scan and one is not stale |
 | `results` | results | Analyze | the project has a result, and at least one result is not stale |
 | `deposit` | deposit | Deposit | not available in this version |
@@ -3252,6 +3252,12 @@ With at least one candidate that is not stale, the stage stays `ready`. Its deta
 number of stale ones, for example `3 scan candidates, 1 stale`. Tether finds a stale candidate by
 the same rule that refuses it as the active fit. For this it reads the traces of the molecules of
 the candidates, also those in a linked project.
+
+The analysis sets stage is `in progress` while the project has a set and no frozen version. One
+frozen version makes it `ready`, also when another set has none. It is `stale` when the data of a
+latest version changed, also in a linked project. A linked project that Tether cannot read counts
+as changed, because no analysis can then use the version. The list of stale records gives the
+version and the reason.
 
 The results stage counts the [results](#tether-results) of the project. It is `stale` when every
 result is stale. With at least one that is not stale, the stage stays `ready`, and its detail gives
@@ -3295,7 +3301,8 @@ terminal. The error of a job that holds several lines shows on one line.
 Once curation is ready, the corrections come before a stale stage after them, such as a
 stale fit. A fit made before the corrections apply goes stale again when they do.
 
-A stage that is not available is never the next step, and nor is the results stage. The step for a stale fit is
+A stage that is not available is never the next step. The same is true of the analysis sets and the
+results, because a project can be complete with none. The step for a stale fit is
 `tether idealize PROJECT --stale-only`. A fit imported from standalone tMAVEN is the exception,
 because that command never refits it. For such a fit, the step is to give its molecules to tMAVEN
 again and import the new fit. For a model scan with only stale candidates, the step is to freeze
@@ -3323,7 +3330,7 @@ out/movie_010.tether
     curation: in progress (120 accepted, 30 rejected, 64 undecided)
     corrections: not started (correction state APPARENT_REVIEW)
   Analyze
-    analysis sets: not available in this version (#935)
+    analysis sets: not started (no set)
     fits: stale (1 model)
     results: not started (no result)
   Deposit
@@ -3591,16 +3598,18 @@ The numbers above are an example, not a reference result.
 ## `tether set`
 
 Make, change, freeze and show an [analysis set](reference/tether-format.md#analysis-sets). A set
-names the molecules of one or more projects that are analyzed together. One subcommand has seven
+names the molecules of one or more projects that are analyzed together. One subcommand has nine
 forms:
 
 | Form | What it does |
 |---|---|
 | [`tether set create`](#tether-set-create) | Makes a set with no member. |
+| [`tether set edit`](#tether-set-edit) | Changes the name or the settings of a set. |
 | [`tether set add`](#tether-set-add) | Adds molecules of a project. |
 | [`tether set remove`](#tether-set-remove) | Removes molecules, or a whole project. |
 | [`tether set group`](#tether-set-group) | Puts conditions in a group that is analyzed as one condition. |
 | [`tether set replicates`](#tether-set-replicates) | Gives the movies their biological replicates from a table file. |
+| [`tether set relink`](#tether-set-relink) | Gives the set the new path of a project that moved. |
 | [`tether set freeze`](#tether-set-freeze) | Freezes the set as its next version. |
 | [`tether set show`](#tether-set-show) | Prints a set, or lists the sets of a project. |
 
@@ -3666,6 +3675,31 @@ tether set create [-h] --mode {apparent,corrected}
 A corrected set can be frozen only when each of its projects is `ANALYSIS_READY`
 ([the correction states](reference/tether-format.md#correction-states)).
 
+## `tether set edit`
+
+```text
+tether set edit [-h] [--name NAME] [--mode {apparent,corrected}]
+                [--filter {not-rejected,accepted}] [--scope {pooled,per-movie}]
+                [--kinetic | --not-kinetic] [--by NAME] [--json]
+                project analysis_set
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `--name NAME` | no change | A new name. No other set of the project has it. |
+| `--mode` | no change | The E that the set is analyzed in: `apparent` or `corrected`. |
+| `--filter` | no change | The members that a freeze takes: each one that is not rejected, or only accepted ones. |
+| `--scope` | no change | Analyze the movies of a condition together, or each movie alone. |
+| `--kinetic` | no change | A time or a rate is read from the set, so its movies need one frame time. |
+| `--not-kinetic` | no change | No time or rate is read from the set, so its movies can have different frame times. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+Give one or more of the settings. A setting that you do not give stays as it is. The frozen
+versions keep the name and the settings that they were frozen with.
+
 ## `tether set add`
 
 ```text
@@ -3700,8 +3734,7 @@ all molecules now and curate them later.
 **Two molecules can have one key.** A set names its members by key, so it cannot take one of the
 two without the other. The command prints a note when another molecule comes with a named one.
 
-**A project that moved.** Remove it with `tether set remove --all` and its earlier path. Then add its
-molecules again from the new path.
+**A project that moved.** Give the set its new path with [`tether set relink`](#tether-set-relink).
 
 ## `tether set remove`
 
@@ -3799,6 +3832,25 @@ project must have members in the set.
   for one movie file that is in two projects.
 - **A line with an error changes nothing.** The message gives the number of the line.
 
+## `tether set relink`
+
+```text
+tether set relink [-h] --from PROJECT [--json] project analysis_set moved
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `moved` | *(required)* | The other project, where it is now. |
+| `--from PROJECT` | *(required)* | The earlier path of that project, as `tether set show` prints it. It can also be a project that only a frozen version still has. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+Tether keeps a checksum of the movies or the molecules of each other project. It refuses a file with a
+different checksum, because that file is another project. Each set and each frozen version of
+`project` then reads the project from the new path. The store keeps the time of the new link, and no
+name.
+
 ## `tether set freeze`
 
 ```text
@@ -3855,6 +3907,10 @@ The command opens the project read-only and takes no lock. For one set, it print
 - the condition groups, and the number of movies of each biological replicate,
 - each reason to refuse a freeze now, or the number of molecules that a freeze takes,
 - each frozen version.
+
+With `--json`, `counts` has one entry for each project, with its correction state. For the project,
+each of its movies and each of its conditions, it gives three numbers of molecules. They are those of
+the project, those of the set, and those that a freeze takes now.
 
 ### Example — a set with one reason to refuse a freeze
 
@@ -5201,10 +5257,12 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether idealize` | `tether.services.idealize.IdealizeRequest` (version 1) | `tether.services.idealize.IdealizeResult` | fit the molecules of a .tether project, or refit its stale models |
 | `tether idealize --each-condition` | `tether.services.condition_fits.ConditionFitsRequest` (version 1) | `tether.services.condition_fits.ConditionFitsResult` | fit each condition of a .tether project separately, as a model of its own |
 | `tether set create` | `tether.services.analysis_sets.SetCreateRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | make an analysis set with no member in a .tether project |
+| `tether set edit` | `tether.services.analysis_sets.SetEditRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | change the name or the settings of an analysis set |
 | `tether set add` | `tether.services.analysis_sets.SetAddRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | add molecules of one or more .tether projects to an analysis set |
 | `tether set remove` | `tether.services.analysis_sets.SetRemoveRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | remove molecules or a project from an analysis set |
 | `tether set group` | `tether.services.analysis_sets.SetGroupRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | put conditions of an analysis set in a group that is analyzed as one |
 | `tether set replicates` | `tether.services.analysis_sets.SetReplicatesRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | give the movies of an analysis set their biological replicates from a CSV file |
+| `tether set relink` | `tether.services.analysis_sets.SetRelinkRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | give an analysis set the new path of a project that moved |
 | `tether set freeze` | `tether.services.analysis_sets.SetFreezeRequest` (version 1) | `tether.services.analysis_sets.SetFreezeResult` | freeze an analysis set as its next version |
 | `tether set show` | `tether.services.analysis_sets.SetShowRequest` (version 1) | `tether.services.analysis_sets.SetShowResult` | print an analysis set, its counts and its versions, or list the sets |
 | `tether scan run` | `tether.services.scan.ScanRequest` (version 1) | `tether.services.scan.ScanResult` | fit an analysis set with each of several model families and state counts |
