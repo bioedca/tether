@@ -62,15 +62,17 @@ def add_results_export_parser(subparsers: argparse._SubParsersAction, summary: s
     add_json(export)
 
 
-def _document(result: ResultSnapshot, set_names: dict[str, str]) -> dict[str, Any]:
+def _document(result: ResultSnapshot, listed: ResultsListResult) -> dict[str, Any]:
+    check = listed.checks[result.version]
     return {
         "result": result.version,
         "snapshot_id": result.snapshot_id,
         "plot": result.recipe["plot"],
-        "analysis_set": set_names.get(result.set_id),
+        "analysis_set": listed.set_names.get(result.set_id),
         "set_id": result.set_id,
         "set_version": result.set_version,
-        "stale": None if result.stale is None else result.stale.event,
+        "stale": "; ".join(check.stale) or None,
+        "not_checked": list(check.not_checked),
         "saved_by": {"by": result.saved_by.by, "name": result.saved_by.name},
         "saved_at": result.saved_at,
         "app_version": result.app_version,
@@ -78,21 +80,23 @@ def _document(result: ResultSnapshot, set_names: dict[str, str]) -> dict[str, An
     }
 
 
-def _line(result: ResultSnapshot, set_names: dict[str, str]) -> str:
-    stale = "" if result.stale is None else f", STALE: {result.stale.event}"
+def _line(result: ResultSnapshot, listed: ResultsListResult) -> str:
+    check = listed.checks[result.version]
+    stale = f", STALE: {'; '.join(check.stale)}" if check.stale else ""
+    unread = f", not checked: {'; '.join(check.not_checked)}" if check.not_checked else ""
     return (
         f"result {result.version}: {result.recipe['plot']}, "
-        f"{set_names.get(result.set_id, result.set_id)} version {result.set_version}, "
-        f"{result.created_utc}{stale}"
+        f"{listed.set_names.get(result.set_id, result.set_id)} version {result.set_version}, "
+        f"{result.created_utc}{stale}{unread}"
     )
 
 
 def _list_document(listed: ResultsListResult) -> dict[str, Any]:
-    return {"results": [_document(result, listed.set_names) for result in listed.results]}
+    return {"results": [_document(result, listed) for result in listed.results]}
 
 
 def _list_lines(listed: ResultsListResult) -> list[str]:
-    lines = [_line(result, listed.set_names) for result in listed.results]
+    lines = [_line(result, listed) for result in listed.results]
     return lines or [f"{listed.project} has no result"]
 
 
@@ -104,7 +108,7 @@ def run_results_list(args: argparse.Namespace) -> int:
 def _show_document(shown: ResultsListResult) -> dict[str, Any]:
     (result,) = shown.results
     return {
-        **_document(result, shown.set_names),
+        **_document(result, shown),
         "molecules_in_other_projects": [
             {"series": s.label, "count": n}
             for s, n in zip(result.series, shown.elsewhere, strict=True)
@@ -129,7 +133,7 @@ def _show_lines(shown: ResultsListResult) -> list[str]:
     files += [(f"table {name}", file) for name, file in result.tables.items()]
     files.append(("provenance", result.provenance))
     return [
-        _line(result, shown.set_names),
+        _line(result, shown),
         f"  {result.snapshot_id}, saved by {result.saved_by.name}, {result.saved_at}",
         *(f"  series {s.label}: {len(s.molecule_ids)} molecules" for s in result.series),
         *(f"  {line}" for line in left_out),

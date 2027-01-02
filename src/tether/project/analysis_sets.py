@@ -91,6 +91,8 @@ _SETS = "analysis_sets"
 _VERSIONS = "analysis_set_versions"
 _LINKS = "analysis_set_projects"
 _NAMED = 5  # how many names a message lists
+#: What the read of a project file raises when it is damaged, or is not the file it should be.
+_UNREADABLE = (AttributeError, OSError, KeyError, RuntimeError, TypeError, ValueError)
 
 
 def _dtype(number: str, *texts: str) -> np.dtype:
@@ -416,10 +418,31 @@ class AnalysisSetVersion:
             links[ref] = replace(links[ref], path=paths[ref])
         return tuple(c for ref in self.projects for c in self._changes_in(ref, links))
 
+    def compare(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return what changed since the freeze, and why a project was not compared (a read).
+
+        Unlike [`changes`][], this keeps the two apart: a project that cannot be read does not
+        say that its data changed (#2657). It does not stop the comparison of the others.
+        """
+        links = read_project_links(self.owner_path)
+        changed: list[str] = []
+        unread: list[str] = []
+        for ref in self.projects:
+            try:
+                part = _part(self.owner_path, ref, self.definition, links)
+                found = part.problems or self._differences(ref, part)
+            except _UNREADABLE as exc:  # a project with a damaged or an unknown layout
+                name = links[ref].path.name if ref in links else "this project"
+                unread.append(f"{name} cannot be read ({exc})")
+                continue
+            (unread if part.unread else changed).extend(found)
+        return tuple(changed), tuple(unread)
+
     def _changes_in(self, ref: str, links: Mapping[str, ProjectLink]) -> list[str]:
         part = _part(self.owner_path, ref, self.definition, links)
-        if part.problems:
-            return part.problems
+        return part.problems or self._differences(ref, part)
+
+    def _differences(self, ref: str, part: _Part) -> list[str]:
         name = part.name
         out = []
         old = {m.molecule_id: m for m in self.molecules if m.project == ref}
@@ -656,6 +679,14 @@ def _unavailable(path: Path) -> str | None:
     return None
 
 
+def _not_linked(link: ProjectLink) -> str | None:
+    """Return why the file of ``link`` cannot be read as the linked project, or ``None``."""
+    why = _unavailable(link.path)
+    if why is None and not _is_linked(link.path, link):
+        why = "is not the project that was linked: its checksum differs"
+    return why
+
+
 def read_project_links(path: str | Path) -> dict[str, ProjectLink]:
     """Return each linked project of the owner at ``path``, by reference (a read)."""
     import h5py  # noqa: PLC0415
@@ -828,11 +859,19 @@ def count_analysis_sets(path: str | Path) -> tuple[int, int]:
 def latest_version_changes(path: str | Path) -> dict[str, tuple[str, ...]]:
     """Return what changed since the latest version of each set, by its instance id (a read).
 
-    A version with no change is not in it ([`AnalysisSetVersion.changes`][]).
+    A version with no change is not in it. A project or a version that cannot be read does not
+    stop the others: the reason is in the list of its version, as for a project that moved.
     """
     latest = {_text(r["set_id"]): r for r in _rows(path, _VERSIONS, VERSIONS_DTYPE)}
-    versions = [_version(r, Path(path)) for r in latest.values()]
-    return {v.instance: changes for v in versions if (changes := v.changes())}
+    out = {}
+    for set_id, row in latest.items():
+        try:
+            changed, unread = _version(row, Path(path)).compare()
+        except _UNREADABLE as exc:  # a version that was changed by hand
+            changed, unread = (), (str(exc.args[0] if exc.args else exc),)
+        if changed or unread:
+            out[_instance(set_id, int(row["version"]))] = (*changed, *unread)
+    return out
 
 
 def read_analysis_set(path: str | Path, set_id: str) -> AnalysisSet:
@@ -907,6 +946,8 @@ class _Part:
     movies: list[FrozenMovie] = field(default_factory=list)
     molecules: list[FrozenMolecule] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    #: Whether the project could not be read, so ``problems`` says nothing of its data.
+    unread: bool = False
 
 
 def _part(
@@ -916,15 +957,14 @@ def _part(
     path = Path(owner) if ref == OWNER else links[ref].path
     part = _Part("this project" if ref == OWNER else path.name)
     if ref != OWNER:
-        why = _unavailable(path)
         try:
-            if why is None and not _is_linked(path, links[ref]):
-                why = "is not the project that was linked: its checksum differs"
+            why = _not_linked(links[ref])
             if why is None:
                 _read_part(part, path, ref, definition)
         except OSError as exc:  # another program writes it now, or it is not a project
             why = f"cannot be read ({exc})"
         if why is not None:
+            part.unread = True
             part.problems.append(f"{part.name} {why}")
     else:
         _read_part(part, path, ref, definition)

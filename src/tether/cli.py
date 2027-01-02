@@ -3422,6 +3422,9 @@ def _format_readiness(r: ProjectReadiness) -> str:
         lines.extend(f"    {s.item}: {s.reason}" for s in r.stale)
     else:
         lines.append("  stale: none")
+    if r.not_checked:
+        lines.append(f"  not checked: {len(r.not_checked)}")
+        lines.extend(f"    {s.item}: {s.reason}" for s in r.not_checked)
     if r.jobs:
         lines.append(f"  jobs: {len(r.jobs)}")
         for j in r.jobs:

@@ -3254,15 +3254,22 @@ the same rule that refuses it as the active fit. For this it reads the traces of
 the candidates, also those in a linked project.
 
 The analysis sets stage is `in progress` while the project has a set and no frozen version. One
-frozen version makes it `ready`, also when another set has none. It is `stale` when the data of a
-latest version changed, also in a linked project. A linked project that Tether cannot read counts
-as changed, because no analysis can then use the version. The list of stale records gives the
-version and the reason.
+frozen version makes it `ready`, also when another set has none.
+
+The stage is `stale` when the data of a latest version changed, also in a linked project. A linked
+project that Tether cannot read counts as changed, because no analysis can then use the version. A
+frozen version that does not match its checksum counts as changed too. The command does not stop
+for either of them. The list of stale records gives the version and the reason.
 
 The results stage counts the [results](#tether-results) of the project. It is `stale` when every
 result is stale. With at least one that is not stale, the stage stays `ready`, and its detail gives
 the number of stale ones. A project can be complete with no result, so the results stage is never
 the next step.
+
+Tether compares each result with the data as it is now ([when a result is stale](#when-a-result-is-stale)).
+For this it also reads the linked projects of the analysis set. When it cannot read one, the
+command does not stop. The list `not checked` then gives the result and the reason, and the result
+does not count as stale for that.
 
 The corrections stage also names the correction state of the project
 ([the correction states](reference/tether-format.md#correction-states),
@@ -3369,6 +3376,10 @@ version when it renames or removes a key, or changes the meaning of a value.
 | `stale[].stage` | the stage key of the record |
 | `stale[].item` | the record |
 | `stale[].reason` | why it is stale |
+| `not_checked` | one entry for each result that could not be compared with all its data, so it can be stale. The text output prints this list only when it is not empty |
+| `not_checked[].stage` | the stage key of the record |
+| `not_checked[].item` | the record |
+| `not_checked[].reason` | why it was not compared |
 | `jobs` | one entry for each job stored in the project, in the order they were made |
 | `jobs[].job_id` | the job identifier (the text output prints its first 8 characters) |
 | `jobs[].command` | the command the job runs, for example `extract` |
@@ -4238,6 +4249,28 @@ can show and export it.
   has the record of a result but not its tables, so its result cannot be exported.
 - `2`: bad command-line arguments, or a refusal. Nothing was written.
 
+### When a result is stale
+
+A result is stale when it no longer agrees with the data. `tether results list`,
+`tether results show` and [`tether status`](#tether-status) compare the two and give the reason:
+
+- The analysis set has a new version.
+- The data is not as it was when the version of the set was frozen. For example, the analysis
+  window of a molecule changed, or a new label changed which molecules the set takes. A label that
+  does not change the molecules of the set does not make the result stale.
+- A fit that the figure drew is stale: its molecules changed after the fit. This also applies to a
+  molecule of the fit that is not in the set. The reason names the fit.
+- A fit of a model scan that the figure drew is stale: its analysis set has a new version.
+- A fit that the figure drew was replaced or removed.
+- The project is a copy of some molecules, and the set has molecules that the copy does not have.
+
+When you undo an edit of the data, the result is current again. A new version of the set or a new
+fit is not an edit that you can undo, so the result stays stale.
+
+An analysis set can have molecules in linked projects. When Tether cannot read such a project, it
+compares the rest. The output then has `not checked` and the reason. A new fit in a linked project
+[does not make the result stale](reference/exports.md#a-figure-with-its-result-snapshot).
+
 ## `tether results list`
 
 ```text
@@ -4250,7 +4283,9 @@ tether results list [-h] [--json] project
 | `--json` | off | Print one JSON document in place of the text. |
 
 Each line gives the number of the result, its plot, its analysis set and the time of the figure. A
-stale result has `STALE` and the reason.
+[stale result](#when-a-result-is-stale) has `STALE` and the reason. With `--json`, the key `stale`
+has the reason, or `null` for a result that is not stale. The key `not_checked` lists why a part
+was not compared.
 
 ## `tether results show`
 
@@ -4719,7 +4754,8 @@ new path as a `project` too.
 
 Tether refuses a project that does not have each molecule, each movie and each data table of the
 record. A copy of some molecules is such a project. The output has a `note` line when the data
-changed after the set was frozen, or when the result is stale. A note does not stop the package.
+changed after the set was frozen. It also has one when the analysis set or the fit of the result
+has a newer version. A note does not stop the package.
 In a recipe step, the fields are `analysis_sets` and `results`
 ([#1853](https://github.com/bioedca/tether/issues/1853)).
 
@@ -4796,9 +4832,9 @@ not read either: without `--download`, the check refuses that path for `--report
 ([#1899](https://github.com/bioedca/tether/issues/1899)).
 
 **Changed data.** The text has a `note` line when the data changed after an analysis set was
-frozen, or when a result is stale. In the JSON report, the field `notes` lists these notes. The
-list is empty when nothing changed and each file of each result was given. A note does not stop
-the package and does not change the exit code
+frozen. It also has one when the analysis set or the fit of a result has a newer version. In the
+JSON report, the field `notes` lists these notes. The list is empty when nothing changed and each
+file of each result was given. A note does not stop the package and does not change the exit code
 ([#2431](https://github.com/bioedca/tether/issues/2431)).
 
 **Figure files.** The check takes the same `--figure` files as

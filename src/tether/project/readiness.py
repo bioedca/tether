@@ -16,8 +16,10 @@ state of G03 ([`tether.project.correction_states`][]) and its frozen versions
 molecules of each movie extracted again
 ([`tether.project.generation_reconcile.reconciliation_counts`][], #923), the deposit
 records of the project ([`tether.project.deposits`][], #957), and the finished curation of
-each movie ([`tether.project.curation_finishes`][], #1927). A stage whose
-issue has not landed yet is reported as [`NOT_AVAILABLE_TEXT`][], never as ready or as missing.
+each movie ([`tether.project.curation_finishes`][], #1927). It also compares each result
+snapshot with the data ([`tether.project.snapshots.check_result_snapshots`][], #2657). A stage
+whose issue has not landed yet is reported as [`NOT_AVAILABLE_TEXT`][], never as ready or as
+missing.
 
 [`ProjectReadiness.to_dict`][] is the documented, versioned JSON layout
 ([`READINESS_FORMAT_VERSION`][]); ``docs/cli.md`` lists its keys.
@@ -137,6 +139,10 @@ _RESCAN_ACTION = (
 )
 
 _RESULT_ACTION = "export a figure of the latest frozen version of an analysis set as a result"
+_STALE_RESULT_ACTION = (
+    "freeze a new version of the analysis set, if its latest one is out of date, and export a "
+    "figure of it as a result"
+)
 
 #: What to do next in each correction state of G03; ``""`` where nothing is left to do.
 _CORRECTION_ACTIONS = {
@@ -303,6 +309,8 @@ class ProjectReadiness:
     #: Each deposit record of the project, in the order it was first stored (#957). A
     #: sandbox record is a test and never a publication.
     deposits: tuple[DepositRecord, ...] = ()
+    #: Each record that could not be compared with the data, and why: it can be stale (#2657).
+    not_checked: tuple[StaleItem, ...] = ()
 
     def stage(self, key: str) -> StageReadiness:
         """Return the stage ``key``; raise ``KeyError`` for a name that is not a stage."""
@@ -326,6 +334,7 @@ class ProjectReadiness:
             "correction_versions": [v.to_dict() for v in self.correction_versions],
             "applied_correction_version": self.applied_correction_version,
             "deposits": [d.to_dict() for d in self.deposits],
+            "not_checked": [s.to_dict() for s in self.not_checked],
         }
 
 
@@ -546,16 +555,43 @@ def _analysis_sets_stage(n_sets: int, n_versions: int, stale: bool) -> tuple[Sta
 
 
 def _results_stage(
-    results: Collection[str], marked: Collection[str]
+    results: Collection[str], outdated: Collection[str]
 ) -> tuple[StageState, str, str]:
     """Return the stage of the result snapshots: one current result is enough (#944)."""
     if not results:
         return StageState.NOT_STARTED, "no result", _RESULT_ACTION
     detail = _plural(len(results), "result")
-    n_stale = sum(instance in marked for instance in results)
+    n_stale = sum(instance in outdated for instance in results)
     if n_stale == len(results):
-        return StageState.STALE, detail, _RESULT_ACTION
+        return StageState.STALE, detail, _STALE_RESULT_ACTION
     return StageState.READY, f"{detail}, {n_stale} stale" if n_stale else detail, ""
+
+
+def _check_results(
+    path: Path, summary: ProjectSummary
+) -> tuple[dict[str, tuple[str, ...]], list[StaleItem]]:
+    """Return why each result is stale, by its instance, and what could not be compared (#2657).
+
+    Results that cannot be read do not stop the status: the other stages are still known.
+    """
+    from tether.project import dependency_graph as graph  # noqa: PLC0415
+    from tether.project import snapshots  # noqa: PLC0415
+
+    counted = {m.name: m.stale for m in summary.idealizations if m.stale is not None}
+    try:
+        found = snapshots.read_result_snapshots(path)
+        checks = snapshots.check_result_snapshots(path, found, stale_molecules=counted)
+    except (KeyError, TypeError, ValueError) as exc:
+        return {}, [StaleItem("results", "results", str(exc.args[0] if exc.args else exc))]
+    node = _node_name(graph, "result_snapshot")
+    return (
+        {s.instance: checks[s.version].stale for s in found if checks[s.version].stale},
+        [
+            StaleItem("results", f"{node} {s.instance}", "; ".join(checks[s.version].not_checked))
+            for s in found
+            if checks[s.version].not_checked
+        ],
+    )
 
 
 def _job_status(job: JobRecord) -> JobStatus:
@@ -823,8 +859,9 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         every_mark = jobs.read_stale_marks(store)
         marks = _outstanding(every_mark, recorded)
         set_counts = count_analysis_sets(store)
-        outdated = latest_version_changes(store)
+        set_changes = latest_version_changes(store)
         results = result_instances(store)
+        outdated, not_checked = _check_results(store, summary)
         changed = _compared(store, recorded)
         reconciliation = reconciliation_counts(store)
         listing, applied = correction_versions._versions_and_applied(store)
@@ -844,6 +881,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
             )
         )
     marked = {(m.node, m.instance) for m in marks}
+    marked_results = {m.instance for m in every_mark if m.node == "result_snapshot"}
     for r, _ in changed:
         if (r.node, r.instance) in marked:  # the mark already names this record
             continue
@@ -864,7 +902,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         StaleItem(
             "analysis_sets", f"{_node_name(graph, _SET_VERSION)} {instance}", "; ".join(changes)
         )
-        for instance, changes in outdated.items()
+        for instance, changes in set_changes.items()
         if (_SET_VERSION, instance) not in marked
     )
     for model in summary.idealizations:
@@ -884,6 +922,11 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
             for instance, why in candidates.items()
             if ("fit", instance) not in marked
         )
+    stale.extend(
+        StaleItem("results", f"{_node_name(graph, 'result_snapshot')} {instance}", "; ".join(why))
+        for instance, why in outdated.items()
+        if instance not in marked_results
+    )
     if correction.state is correction_states.CorrectionState.CALIBRATION_STALE:
         stale.append(
             StaleItem("corrections", "correction state", "the calibration evidence changed")
@@ -893,9 +936,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     computed["curation"] = _curation_stage(summary, finished, rule, open_movies)
     computed["corrections"] = _corrections_stage(correction)
     computed["fits"] = _fits_stage(summary, imported, candidates)
-    computed["results"] = _results_stage(
-        results, {m.instance for m in every_mark if m.node == "result_snapshot"}
-    )
+    computed["results"] = _results_stage(results, marked_results | outdated.keys())
     stale_stages = {s.stage for s in stale}
     if candidates:  # the stage counts the stale ones itself, and one current one is enough
         stale_stages.discard("fits")
@@ -934,4 +975,5 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         ),
         applied_correction_version=applied,
         deposits=deposits,
+        not_checked=tuple(not_checked),
     )
