@@ -17,6 +17,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -497,6 +498,72 @@ def test_a_series_that_shares_a_key_with_another_one_is_refused(owner) -> None:
     for series in version.series():
         with pytest.raises(ValueError, match="the same key"):
             histogram(project, molecule_keys=series)
+
+
+def _as_before_2632(monkeypatch) -> None:
+    """Freeze as Tether did before #2632, which allowed two series with one label."""
+    monkeypatch.setattr(sets, "_label_problems", lambda series: [])
+
+
+def test_a_freeze_refuses_two_series_with_one_label(owner, tmp_path) -> None:
+    project, keys = owner
+    _edit(project.path, "molecules", condition_id=["a", "a", "b", "b"])
+    grouped = _definition(keys, groups={"a": ((OWNER, "b"),)})
+    said = (
+        "two series would have the same label ('a'), and a figure takes a series by its label: "
+        "take the conditions out of the condition group 'a', and put them in a group with "
+        "another name"
+    )
+    assert sets.check_analysis_set(project.path, grouped).problems == (said,)
+    with pytest.raises(sets.AnalysisSetRefused, match=re.escape(said)):
+        _frozen(project, grouped)
+    per_movie = replace(grouped, name="M", scope=sets.SetScope.PER_MOVIE)
+    (problem,) = sets.check_analysis_set(project.path, per_movie).problems
+    assert "('a / mov-one')" in problem and "condition group 'a'" in problem
+
+    # The repair of the message. A group can also have the name of a condition that it holds.
+    for name, labels in (("c", ["a", "c"]), ("b", ["a", "b"])):
+        repaired = replace(grouped, name=name, groups={name: ((OWNER, "b"),)})
+        assert [s.label for s in _frozen(project, repaired).series()] == labels
+
+    # With two projects, the label of a condition has the reference of its project.
+    other, theirs = _store(tmp_path / "day2", "two")
+    ref = sets.link_project(project, other.path)
+    two = replace(grouped, name="two", members={OWNER: tuple(keys), ref: tuple(theirs)})
+    assert sets.check_analysis_set(project.path, two).problems == ()
+    clash = replace(two, groups={f"a / {OWNER}": ((OWNER, "b"),)})
+    (problem,) = sets.check_analysis_set(project.path, clash).problems
+    assert f"('a / {OWNER}')" in problem
+
+
+def test_two_conditions_with_one_label_in_a_per_movie_set_are_refused(owner) -> None:
+    project, keys = owner
+    _edit(project.path, "movies", movie_id=["m / n"])
+    _edit(project.path, "molecules", movie_id=["m / n"] * 2 + ["n"] * 2)
+    _edit(project.path, "molecules", condition_id=["a", "a", "a / m", "a / m"])
+    made = _definition(keys, scope=sets.SetScope.PER_MOVIE, kinetic=False)
+    (problem,) = sets.check_analysis_set(project.path, made).problems
+    assert "('a / m / n')" in problem
+    assert problem.endswith("put the conditions of one of them in a group with another name")
+
+
+def test_a_version_with_two_equal_labels_stays_readable(owner, monkeypatch) -> None:
+    project, keys = owner
+    _edit(project.path, "molecules", condition_id=["a", "a", "b", "b"])
+    with monkeypatch.context() as before:
+        _as_before_2632(before)
+        version = _frozen(project, _definition(keys, groups={"a": ((OWNER, "b"),)}))
+    stored = project.path.read_bytes()
+    with pytest.raises(sets.AnalysisSetRefused, match="the same label"):
+        sets.freeze_analysis_set(project, version.set_id, ME)
+    assert project.path.read_bytes() == stored
+    (read,) = sets.read_analysis_set_versions(project.path, version.set_id)
+    assert (read.sha256, read.document) == (version.sha256, version.document)
+    assert [(s.label, s.molecule_keys_in(project)) for s in read.series()] == [
+        ("a", tuple(keys[:2])),
+        ("a", tuple(keys[2:])),
+    ]
+    assert histogram(project, molecule_keys=read).n_molecules == 4
 
 
 # --- one series of several projects (ADR-0183) -------------------------------------------

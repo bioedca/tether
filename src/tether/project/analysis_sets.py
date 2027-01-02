@@ -415,19 +415,12 @@ class AnalysisSetVersion:
         A condition group is one series. A condition in no group is one for each project, so
         nothing pools two projects that the user did not group. In a per-movie set each
         series is split by movie.
+
+        Two series of a version that was frozen before #2632 can have the same label. A freeze
+        refuses that now.
         """
-        by: dict[tuple[str, ...], list[FrozenMolecule]] = {}
-        several = len(self.projects) > 1
-        for m in self.molecules:
-            head = [m.group] if m.group else [m.condition_id or "(no condition)"]
-            if several and not m.group:
-                head.append(m.project)
-            if self.definition.scope is SetScope.PER_MOVIE:
-                head += [m.project, m.movie_id] if several and m.group else [m.movie_id]
-            by.setdefault((str(bool(m.group)), *head), []).append(m)
-        return tuple(
-            VersionSeries(self, " / ".join(key[1:]), tuple(rows)) for key, rows in by.items()
-        )
+        found = _series(self.molecules, len(self.projects) > 1, self.definition.scope)
+        return tuple(VersionSeries(self, label, rows) for label, rows in found)
 
     def molecule_keys_in(self, project: Project) -> tuple[str, ...]:
         """Return the ``molecule_key`` of each molecule of the version in ``project``.
@@ -690,6 +683,42 @@ def _duplicates(molecules: Iterable[FrozenMolecule]) -> dict[str, tuple[tuple[st
     for m in molecules:
         places.setdefault(m.molecule_key, []).append((m.project, m.molecule_id))
     return {key: tuple(at) for key, at in places.items() if len(at) > 1}
+
+
+def _series(
+    molecules: Iterable[FrozenMolecule], several: bool, scope: SetScope
+) -> list[tuple[str, tuple[FrozenMolecule, ...]]]:
+    """Return the label and the molecules of each series of a set of one or ``several`` projects."""
+    by: dict[tuple[str, ...], list[FrozenMolecule]] = {}
+    for m in molecules:
+        head = [m.group] if m.group else [m.condition_id or "(no condition)"]
+        if several and not m.group:
+            head.append(m.project)
+        if scope is SetScope.PER_MOVIE:
+            head += [m.project, m.movie_id] if several and m.group else [m.movie_id]
+        by.setdefault((str(bool(m.group)), *head), []).append(m)
+    return [(" / ".join(key[1:]), tuple(rows)) for key, rows in by.items()]
+
+
+def _label_problems(series: Iterable[tuple[str, tuple[FrozenMolecule, ...]]]) -> list[str]:
+    """Return why a freeze refuses two series with one label, and the repair, or nothing (#2632)."""
+    by: dict[str, list[str]] = {}
+    for label, rows in series:
+        by.setdefault(label, []).append(rows[0].group)
+    equal = {label: groups for label, groups in by.items() if len(groups) > 1}
+    if not equal:
+        return []
+    groups = dict.fromkeys(repr(g) for named in equal.values() for g in named if g)
+    repair = (
+        f"take the conditions out of the condition group {_named(groups)}, and put them in a "
+        "group with another name"
+        if groups
+        else "put the conditions of one of them in a group with another name"
+    )
+    return [
+        f"two series would have the same label ({_named(map(repr, equal))}), and a figure takes "
+        f"a series by its label: {repair}"
+    ]
 
 
 @contextmanager
@@ -1183,6 +1212,7 @@ def _document(
             for t, names in times.items()
         )
         problems.append(f"a kinetic set needs one frame time, and its movies have ({listed})")
+    problems += _label_problems(_series(molecules, len(parts) > 1, definition.scope))
     document = {
         "definition": definition.to_dict(),
         "projects": {ref: part.record for ref, part in parts.items()},
@@ -1262,7 +1292,8 @@ def freeze_analysis_set(
         A corrected set with a project that is not ANALYSIS_READY or a molecule with only
         apparent E, a kinetic set with more than one frame time, a project that cannot be
         read, a member that is not in its project, a molecule that the filter takes and one with
-        the same key that it leaves out, or no molecule at all.
+        the same key that it leaves out, two series that would have the same label, or no
+        molecule at all.
     KeyError
         The project has no set ``set_id``.
     tether.project.lock.LockedError

@@ -515,6 +515,35 @@ def test_a_set_a_version_or_a_series_that_does_not_exist_is_refused(with_set, tm
     assert snap.read_result_snapshots(with_set) == []
 
 
+def test_a_label_of_two_series_of_a_version_is_refused(one, tmp_path, capsys, monkeypatch) -> None:
+    me = Actor.person("A. Curator")
+    keys = tuple(f"one-{i}" for i in range(6))
+    groups = {"a": ((sets.OWNER, "b"),)}
+    made = sets.AnalysisSetDefinition(
+        "WT", AnalysisMode.APPARENT, {sets.OWNER: keys}, groups=groups
+    )
+    owner = Project.open(one)
+    with owner.write_lock(), monkeypatch.context() as before:
+        before.setattr(sets, "_label_problems", lambda series: [])  # a version before #2632
+        version = sets.freeze_analysis_set(
+            owner, sets.save_analysis_set(owner, made, me).set_id, me
+        )
+    assert [s.label for s in version.series()] == ["a", "a"]
+    stored = one.read_bytes()
+    # By the name of the selection, and by the label of a series whose selection has no such name.
+    picked = series_text(PlotSeries("a", SavedSelection("picked", str(one), ("one-0",))))
+    for series in ("condition=a", picked):
+        argv = ["plot", _saved(one, series=(series,)), "-o", str(tmp_path / "out.svg")]
+        assert main([*argv, "--set", "WT"]) == 2
+        said = "version 1 of the analysis set 'WT' has 2 series with the label 'a'"
+        assert said in capsys.readouterr().err
+    assert not list(tmp_path.glob("out*"))
+    assert one.read_bytes() == stored
+    # A figure of the whole version names no series by its label.
+    whole = _plot(_saved(one), tmp_path / "out" / "fig.svg", analysis_set="WT")
+    assert whole.snapshot is not None
+
+
 def test_a_set_that_is_not_frozen_is_refused(one, tmp_path) -> None:
     made = sets.AnalysisSetDefinition("WT", AnalysisMode.APPARENT, {sets.OWNER: ("one-0",)})
     owner = Project.open(one)
