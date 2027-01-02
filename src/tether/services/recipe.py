@@ -121,6 +121,7 @@ _POLICY_ACTOR = {
     "reopen-curation": "reopen curation",
     "plot": "save a result snapshot",
     "set create": "make an analysis set",
+    "set edit": "change an analysis set",
     "set add": "change an analysis set",
     "set remove": "change an analysis set",
     "set group": "change an analysis set",

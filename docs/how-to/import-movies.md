@@ -232,6 +232,8 @@ A rate in s⁻¹ is only as correct as the frame time behind it.
 The trace view shows a seconds axis only for a verified frame time. That is a value from the
 file, or a value you confirmed. After step 2 the traces of that movie keep the frame axis.
 A new value removes the seconds axis until you confirm it.
+While the axis is not available, the **Time axis in seconds** toggle above the trace is off. Its
+tooltip says what is missing and where to give it.
 
 After step 4 the **Time axis in seconds** toggle is available at once. You do not open
 the project again. The toggle keeps your last choice. When it is checked, the seconds axis

@@ -70,6 +70,7 @@ __all__ = [
     "SetScope",
     "VersionSeries",
     "check_analysis_set",
+    "count_analysis_sets",
     "freeze_analysis_set",
     "link_project",
     "read_analysis_set",
@@ -816,6 +817,22 @@ def read_analysis_sets(path: str | Path) -> dict[str, AnalysisSet]:
         )
         for set_id, r in latest.items()
     }
+
+
+def count_analysis_sets(path: str | Path) -> tuple[int, int]:
+    """Return the number of sets and of frozen versions of a project, with no check (a read)."""
+    sets = {_text(r["set_id"]) for r in _rows(path, _SETS, SETS_DTYPE)}
+    return len(sets), len(_rows(path, _VERSIONS, VERSIONS_DTYPE))
+
+
+def latest_version_changes(path: str | Path) -> dict[str, tuple[str, ...]]:
+    """Return what changed since the latest version of each set, by its instance id (a read).
+
+    A version with no change is not in it ([`AnalysisSetVersion.changes`][]).
+    """
+    latest = {_text(r["set_id"]): r for r in _rows(path, _VERSIONS, VERSIONS_DTYPE)}
+    versions = [_version(r, Path(path)) for r in latest.values()]
+    return {v.instance: changes for v in versions if (changes := v.changes())}
 
 
 def read_analysis_set(path: str | Path, set_id: str) -> AnalysisSet:
