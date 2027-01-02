@@ -16,12 +16,17 @@ one deliberate edit here, which ``docs/release.md`` lists as a step of cutting a
 Prose *about* an older release ("do not use ``v1.0.0-rc1``") is not a pinned value and is
 not checked.
 
+The page is also the one home of the download check (#591): the other pages link to step 2 and
+carry no checksum command. ``docs/release.md`` keeps the maintainer's ``gh attestation verify``
+commands, for the complete set of a release and for the offline check of the updater.
+
 Dependency-free and stdlib-only, so it runs on the base 3-OS ``test`` matrix.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -144,3 +149,35 @@ def test_the_release_procedure_says_to_move_the_install_page() -> None:
     text = RELEASE.read_text(encoding="utf-8")
     assert "tests/test_docs_install_release.py" in text
     assert "INSTALL_RELEASE" in text
+
+
+#: A command that compares a download with its checksum file, on each system.
+_CHECKSUM_COMMAND = re.compile(r"sha256sum -c|shasum -a 256 -c|Get-Content \.\\SHA256SUMS")
+_ATTESTATION_COMMAND = "gh attestation verify"
+_CHECK_STEP = "install.md#2-check-the-download"
+
+
+def _pages_with(found: Callable[[str], object]) -> set[str]:
+    pages = [*sorted((_REPO / "docs").rglob("*.md")), _REPO / "README.md"]
+    return {
+        page.relative_to(_REPO).as_posix()
+        for page in pages
+        if "adr" not in page.parts
+        and page.name != "PRD.md"
+        and found(page.read_text(encoding="utf-8"))
+    }
+
+
+def test_the_download_check_has_one_home() -> None:
+    """#591: four pages held the commands. Each of the other three now links to step 2."""
+    assert _pages_with(_CHECKSUM_COMMAND.search) == {"docs/install.md"}
+    assert _pages_with(lambda text: _ATTESTATION_COMMAND in text) == {
+        "docs/install.md",
+        "docs/release.md",
+    }
+    step = INSTALL.read_text(encoding="utf-8").split("\n## 2. Check the download\n", 1)[1]
+    step = step.split("\n## 3.", 1)[0]
+    assert len(set(_CHECKSUM_COMMAND.findall(step))) == 3
+    assert _ATTESTATION_COMMAND in step
+    for name in ("packaging.md", "release.md", "troubleshooting.md"):
+        assert f"]({_CHECK_STEP})" in (_REPO / "docs" / name).read_text(encoding="utf-8"), name

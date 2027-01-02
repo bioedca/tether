@@ -75,21 +75,8 @@ you open one.
 records the decision;
 [Releasing](release.md#os-code-signing-why-there-is-none) carries the maintainer-side detail.
 
-Verify the file instead. Two anchors ship with every published release:
-
-- **`SHA256SUMS-<platform>.txt`**. Check it with `sha256sum -c` on Linux, `shasum -a 256 -c`
-  on macOS, or `Get-FileHash` on Windows.
-- **A build-provenance attestation** over every installer, checked with:
-
-```bash
-gh attestation verify --repo bioedca/tether Tether-<version>-<platform>.<ext>
-```
-
-The two answer different questions. A code signature is a real cryptographic check on the
-file. It binds the artifact to whoever holds the signing certificate, so tampering breaks it.
-What it does not say is *which build* produced the file. The attestation binds the file to the
-repository, the workflow and the tag. That answers the question "did Tether build this exact
-file?", which is the question that you can check against this project.
+Verify the file instead, with the checksum and the build-provenance attestation of its release, as
+[Install Tether, step 2](install.md#2-check-the-download) tells you.
 
 Both come from the **release** workflow alone. The advisory `packaging.yml` run validates,
 builds, install-smokes and uploads `packaging/dist/*` and nothing else, so a

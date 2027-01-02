@@ -767,20 +767,29 @@ def _over_version(
 
     The series of every molecule becomes the whole version. Any other one becomes the series
     of the version with the name of its selection, such as the condition of a preset, or else
-    with its label.
+    with its label. A label of two series is refused, because it does not say which one to draw
+    (#2632). Only a version that was frozen by an earlier Tether can have one.
     """
-    parts = {part.label: part for part in version.series()}
+    parts: dict[str, list[Any]] = {}
+    for part in version.series():
+        parts.setdefault(part.label, []).append(part)
+    called = f"version {version.version} of the analysis set {version.definition.name!r}"
     series = []
     for entry in composition.series:
-        part: Any = version
+        named: list[Any] = [version]
         if entry.selection is not None:
-            part = parts.get(entry.selection.name) or parts.get(entry.label)
-        if part is None:
+            named = parts.get(entry.selection.name) or parts.get(entry.label) or []
+        if not named:
             raise RequestRefused(
-                f"version {version.version} of the analysis set {version.definition.name!r} has "
-                f"no series {entry.label!r}; it has {', '.join(map(repr, parts))}"
+                f"{called} has no series {entry.label!r}; it has {', '.join(map(repr, parts))}"
             )
-        series.append(replace(entry, selection=part))
+        if len(named) > 1:
+            raise RequestRefused(
+                f"{called} has {len(named)} series with the label {named[0].label!r}, so Tether "
+                "cannot tell which one to draw. Freeze the set again: the freeze says how to give "
+                "each series its own label"
+            )
+        series.append(replace(entry, selection=named[0]))
     return replace(composition, project_path=str(project), series=tuple(series))
 
 
@@ -880,8 +889,8 @@ def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotRes
     ------
     RequestRefused
         The composition or an option cannot be used, a file exists and ``overwrite`` is not
-        set, the analysis set has no such version or series, or a series has no filter to take
-        to ``project``. Nothing is written.
+        set, the analysis set has no such version or series, two series of the version have the
+        label of a series, or a series has no filter to take to ``project``. Nothing is written.
     CommandFailed
         The plot cannot be drawn, or a file or the snapshot cannot be written.
     """

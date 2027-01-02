@@ -119,20 +119,20 @@ corrected FRET (`tether.project.correct`). See
 ### α (leakage, bleedthrough)
 
 The donor emission that the acceptor channel detects. Tether subtracts it from the acceptor only,
-and uses one value for the whole project, not one value for each condition.
+and estimates one value for each condition.
 
 Tether estimates α from each trace's post-acceptor-bleach tail as `mean(I_DA) / mean(I_DD)`, a
 ratio of means and not a mean of per-frame ratios. A trace qualifies with a tail of at least 20
-frames (`DEFAULT_MIN_WINDOW_FRAMES`) and an α in `[0, 0.3]` (`LEAKAGE_CEILING`). The dataset
-value is the median of the qualifying traces. Below 10 of them
-(`DEFAULT_MIN_QUALIFYING_TRACES`) Tether withholds it rather than fabricate it (ADR-0027). See
-[Leakage is one value for the whole project](reference/parameters.md#leakage-is-one-value-for-the-whole-project).
-Code: `tether.fret.leakage`.
+frames (`DEFAULT_MIN_WINDOW_FRAMES`) and an α in `[0, 0.3]` (`LEAKAGE_CEILING`). The α of a
+condition is the median of its qualifying traces in the project file. Below 10 of them
+(`DEFAULT_MIN_QUALIFYING_TRACES`) Tether withholds it rather than fabricate it (ADR-0027, ADR-0158).
+See [Where Tether stores the leakage factor](reference/parameters.md#where-tether-stores-the-leakage-factor).
+Code: `tether.fret.leakage`, `tether.project.leakage`.
 
 ### γ (gamma, detection-correction)
 
 The ratio of detection efficiency and quantum yield between the two channels. Tether keeps one γ
-for each molecule, and a molecule that does not qualify takes the dataset median.
+for each molecule, and a molecule that does not qualify takes the median of its condition.
 
 Tether estimates γ across the acceptor-bleach step as `ΔI_A / ΔI_D` on leakage-corrected
 intensities, with the levels averaged over 20 frames each side
@@ -273,8 +273,8 @@ An imaging layout that puts the donor and the acceptor side by side on one camer
 a splitter. Each frame holds two half-width channels that Tether registers to each other.
 
 `--donor-side` names the horizontal half that holds the donor, and the
-[registration](#registration-tmap) map relates the two halves. A wrong `--donor-side` raises no
-error: see [the donor-side check](cli.md#get-donor-side-right-and-read-the-donor-side-check).
+[registration](#registration-tmap) map relates the two halves. A wrong `--donor-side`
+[raises no error](compatibility.md#getting-donor-side-backwards-raises-no-error-and-relabeling-afterwards-will-not-fix-it).
 
 ### aperture
 
@@ -457,8 +457,8 @@ concept with no tMAVEN analog, and it gates most analyses.
 Each molecule carries a hash of its windowed input trace, its analysis window bounds and its
 effective applied α and γ. When one of these changes, the hash diverges and the molecule is
 stale. `live_molecule_keys()` gives the rest, which the TDP, dwell, state-number and
-transition-probability analyses keep by default (ADR-0029). Because α is project-wide,
-re-estimating α makes every molecule stale. A γ-median shift makes stale only the molecules that
+transition-probability analyses keep by default (ADR-0029). A new α makes stale
+every corrected molecule of its condition. A γ-median shift makes stale only the molecules that
 took the fallback. See [After you change the project](how-to/idealize.md#after-you-change-the-project).
 
 ### fresh-idealization gating / curation filter

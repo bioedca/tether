@@ -215,7 +215,7 @@ extra:
   version:
     provider: mike
 
-# Zensical 0.1.4 ignores `omitted_files` and `unrecognized_links`, and reads `absolute_links` only
+# Zensical 0.1.8 ignores `omitted_files` and `unrecognized_links`, and reads `absolute_links` only
 # as `relative_to_docs` (ADR-0161, "Settings that Zensical does not read"). The switch (#1547)
 # changes only the settings that Zensical needs, so the keys stay as they were.
 validation:
