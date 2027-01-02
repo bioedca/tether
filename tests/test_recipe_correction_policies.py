@@ -8,6 +8,7 @@ Headless; runs in the base CI matrix.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import shlex
@@ -24,6 +25,7 @@ from test_cli_correct import NAN, _factors  # noqa: E402, PLC2701
 from test_correction_versions import A, B, _conditions  # noqa: E402, PLC2701
 from test_project_gamma import _gamma_store  # noqa: E402, PLC2701
 from test_recipe import _methods, _override, _recipe, _step, _write  # noqa: E402, PLC2701
+from tether import cli  # noqa: E402
 from tether.cli import EXIT_APPROVAL_NEEDED, main  # noqa: E402
 from tether.project import approvals  # noqa: E402
 from tether.project import correction_versions as cv  # noqa: E402
@@ -76,6 +78,12 @@ def _approved(project: Path) -> list[tuple[str, str, str]]:
     return [(a.step, a.subject, a.by) for a in approvals.read_approvals(project)]
 
 
+def _posix_quotes(monkeypatch) -> None:
+    """Print the commands in the quotes that ``shlex`` reads, on Windows too."""
+    quote = functools.partial(cli._command_line, windows=False)
+    monkeypatch.setattr(cli, "_command_line", quote)
+
+
 def _approve_line(err: str) -> list[str]:
     (line,) = [x for x in err.splitlines() if x.startswith("  approve:  ")]
     return shlex.split(line.removeprefix("  approve:  "))
@@ -87,7 +95,7 @@ def _approve_line(err: str) -> list[str]:
 def test_with_no_policy_the_run_stops_before_each_condition_until_a_person_confirms(
     tmp_path, capsys, project, monkeypatch
 ) -> None:
-    monkeypatch.setattr("tether.cli.os.name", "posix")  # one quoting rule, for shlex
+    _posix_quotes(monkeypatch)
     report = _step("correct report", project="exp.tether", kind="gamma", output="g.json")
     path = _write(tmp_path, _recipe(report, _bleedthrough(), report))
     recipe = rc.read_recipe(path)
@@ -99,7 +107,7 @@ def test_with_no_policy_the_run_stops_before_each_condition_until_a_person_confi
     (evidence,) = [x.split(": ", 1)[1] for x in err.splitlines() if "  evidence: " in x]
     shown = json.loads(Path(evidence).read_text(encoding="utf-8"))
     assert shown["report"] == "bleedthrough" and Path(evidence).with_suffix(".png").is_file()
-    assert f"  continue: tether run {path} --resume" in err
+    assert f"  continue: tether run {shlex.quote(str(path))} --resume" in err
     words = _approve_line(err)
     assert words[:5] == ["tether", "correct", "bleedthrough", str(project), A]
     assert f"--alpha={estimates[A]!r}" in words
@@ -134,7 +142,7 @@ def test_with_no_policy_the_run_stops_before_each_condition_until_a_person_confi
 def test_the_printed_command_runs_for_any_condition_name(
     tmp_path, capsys, corrected, monkeypatch
 ) -> None:
-    monkeypatch.setattr("tether.cli.os.name", "posix")
+    _posix_quotes(monkeypatch)
     project = Path(shutil.copyfile(corrected, tmp_path / "exp.tether"))
     _conditions(project, [""] * 10 + ["-a b"] * 10)
     compute_leakage_alpha(project)
