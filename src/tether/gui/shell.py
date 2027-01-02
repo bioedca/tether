@@ -1166,9 +1166,12 @@ class TetherShell:
         from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
         from tether.gui import theme
+        from tether.gui.app import install_layout_guard
         from tether.gui.ranker_panel import path_label, scrolled_panel
         from tether.gui.trace_dock import TraceDock
 
+        # Before the first plot: the collector then frees a closed one safely (#2483).
+        install_layout_guard()
         # Fusion style, palette, style sheet and heading font for the whole
         # application, following the OS light/dark scheme (#675). Idempotent.
         theme.install()
