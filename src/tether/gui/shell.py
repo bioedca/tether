@@ -3160,6 +3160,7 @@ class TetherShell:
         reconciliation of its new generation (#923). A refusal is a status message, and
         returns ``None``.
         """
+        from tether.gui.extraction import publish_level
         from tether.gui.tasks import TaskState
 
         writable = self._writable_project(label)
@@ -3180,7 +3181,7 @@ class TetherShell:
                 return
             shown = self._messages.latest
             if shown is None or shown.text != line:  # the page gave its line already (#2514)
-                self._status(line)
+                self._status(line, publish_level(outcome.value))
             quantity = self._intensity_quantity
             with self._messages.behind_the_line():
                 loaded = self.load_project(project.path, intensity_quantity=quantity)
